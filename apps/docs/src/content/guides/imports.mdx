@@ -1,0 +1,23 @@
+---
+title: Importing CSV files
+description: Check a CSV file, import customers, price book entries or central stock counts, and find refused rows.
+---
+
+import BulkColumns from '../../components/BulkColumns.astro';
+
+As an operator, open **Imports** to check a file before updating your workspace. Use a separate UTF-8 CSV for each kind of record, with a header row and up to 100,000 data rows per file. The size limit is 20 MiB.
+
+## Prepare the file
+
+<BulkColumns />
+
+- **Customers.** Leave `id` empty to create a customer. To update an existing customer, include their ID, name and email. A new row with an email already in use is refused.
+- **Price book entries.** Identify the book by code or ID. Each entry covers one SKU and minimum quantity (`minQty` defaults to 1). Give a fixed `price` or a `discountPct`. To delete that entry, set `remove` to `yes`.
+- **Stock.** Enter the total units on hand for each SKU. For example, importing 12 for a SKU with 10 on hand sets its central stock to 12. Store stock is managed separately.
+
+## Check and import
+
+1. In **Imports**, choose the kind of record and upload your CSV. Select **Check file**. This reads the file without changing any records.
+2. Review the counts when the check finishes. If rows were refused, download the report for each row number and its reason. The header is row 1. To correct the file first, edit the original CSV and check the revised file.
+3. Choose **Import valid rows** to apply the checked file. Each row is evaluated against the current workspace, so the final counts can differ from the check.
+4. Review the import result. If some rows were refused, download the import's report and check a new file containing only the rows you corrected.

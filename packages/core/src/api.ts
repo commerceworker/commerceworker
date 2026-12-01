@@ -257,6 +257,7 @@ export type PaymentEventResult = {
 };
 
 export interface EngineRpc {
+  startBulkImport(id: string, actor: SignedActor): Promise<void>;
   startOrder(input: StartOrderInput): Promise<StartOrderResult>;
   /** Starts an order at most once per idempotency key. */
   startOrderOnce(input: StartOrderOnceInput): Promise<StartOrderOnceResult>;

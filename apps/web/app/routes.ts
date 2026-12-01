@@ -46,6 +46,8 @@ export default [
       route('records', 'routes/records.tsx'),
       route('intake', 'routes/intake.tsx'),
       // The back office, each list searched and paged in D1 (lib/commerce.server.ts).
+      route('imports', 'routes/imports.tsx'),
+      route('imports/:id/report', 'routes/import-report.ts'),
       route('inventory', 'routes/inventory.tsx'),
       route('pricing', 'routes/pricing.tsx'),
       route('sellers', 'routes/sellers.tsx'),

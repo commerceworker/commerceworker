@@ -1313,7 +1313,7 @@ export type ImportCatalogFeedResult = FeedResponse;
 
 /** Audit log, newest first; or with `after`, oldest first for export (admin) (request) */
 export type ListAuditEventsInput = {
-  type?: "auth" | "team" | "token" | "scim" | "api" | "oauth" | "integration" | "ucp" | "order" | "approval" | "cart" | "checkout" | "flow" | "webhook" | "stock" | "promotion" | "price_book" | "contract_price" | "fx" | "tax_certificate" | "customer" | "company" | "credit" | "budget" | "purchase_order" | "quote" | "catalog" | "plugin" | "personal_data";
+  type?: "auth" | "team" | "token" | "scim" | "api" | "oauth" | "integration" | "ucp" | "order" | "approval" | "cart" | "checkout" | "flow" | "webhook" | "stock" | "promotion" | "price_book" | "contract_price" | "fx" | "tax_certificate" | "customer" | "company" | "credit" | "budget" | "purchase_order" | "quote" | "catalog" | "import" | "plugin" | "personal_data";
   before?: number;
   after?: number;
   limit?: number;

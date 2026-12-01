@@ -491,6 +491,7 @@ export const RESERVED_PATH_SEGMENTS = new Set([
   'health',
   'intake',
   'integrations',
+  'imports',
   'inventory',
   'login',
   'logout',

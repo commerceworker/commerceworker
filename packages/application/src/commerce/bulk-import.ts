@@ -26,7 +26,12 @@ import type {
   PriceBookStore,
   PricingStore,
 } from '@commerceworker/ports/commerce';
-import { createCustomer, updateCustomer } from './companies';
+import {
+  createCustomer,
+  planCreateCustomer,
+  planUpdateCustomer,
+  updateCustomer,
+} from './companies';
 import { putPriceBookEntries } from './price-books';
 
 export type BulkPorts = {
@@ -164,23 +169,12 @@ async function applyCustomer(
     const id = bulkCustomerId(job.id, row);
     // Already created by this row, on a run of this chunk that stopped before it was recorded.
     if (await ports.companies.customer(all, id)) return true;
-    if (job.checkOnly) {
-      if (await ports.companies.customerByEmail(all, r.input.email))
-        return `A customer with the email ${r.input.email} already exists.`;
-      return true;
-    }
-    const made = await createCustomer(ports, r.input, id, now);
+    const create = job.checkOnly ? planCreateCustomer : createCustomer;
+    const made = await create(ports, r.input, id, now);
     return made.ok ? true : made.error;
   }
-  if (job.checkOnly) {
-    const found = await ports.companies.customer(all, r.input.customerId);
-    if (!found) return 'No such customer.';
-    const taken = await ports.companies.customerByEmail(all, r.input.email);
-    if (taken && taken.id !== r.input.customerId)
-      return `A customer with the email ${r.input.email} already exists.`;
-    return true;
-  }
-  const changed = await updateCustomer(ports, r.input, now);
+  const update = job.checkOnly ? planUpdateCustomer : updateCustomer;
+  const changed = await update(ports, r.input, now);
   return changed.ok ? true : changed.error;
 }
 

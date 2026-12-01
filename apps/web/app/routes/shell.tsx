@@ -680,6 +680,9 @@ function ShellFrame() {
   const nav: NavItem[] = showNav
     ? [
         ...NAV,
+        ...(operator
+          ? [{ to: '/imports', label: 'Imports', icon: Inbox, section: 'Operations' as const }]
+          : []),
         ...(content ? CONTENT_NAV : []),
         ...plugins
           .filter((p) => atLeast(me.role, p.pageRole))
