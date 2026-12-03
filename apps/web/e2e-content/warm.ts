@@ -1,5 +1,7 @@
 import { devices, expect, type FullConfig, webkit } from '@playwright/test';
 
+import { open } from '../e2e/helpers';
+
 /** As in the commerce harness, discover lazy dev dependencies before a test starts interacting. */
 export default async function warm(config: FullConfig) {
   const browser = await webkit.launch();
@@ -36,12 +38,7 @@ export default async function warm(config: FullConfig) {
   for (const path of ['/content/entries', '/content/assets', '/content/settings', '/content']) {
     for (let attempt = 0; attempt < 3; attempt++) {
       try {
-        await page.goto(`${base}${path}?space=unified&env=main&locale=en-US`, {
-          waitUntil: 'domcontentloaded',
-        });
-        await expect(
-          page.getByRole('button', { name: 'Search content', exact: true }),
-        ).toBeEnabled();
+        await open(page, `${base}${path}?space=unified&env=main&locale=en-US`);
         if (path === '/content/entries') {
           await page.getByRole('link', { name: 'Article', exact: true }).last().click();
           await expect(
@@ -52,8 +49,13 @@ export default async function warm(config: FullConfig) {
           await page.keyboard.press('Escape');
         }
         if (path === '/content') {
+          await expect(
+            page.getByRole('button', { name: 'Search content', exact: true }),
+          ).toBeEnabled({ timeout: 30000 });
           await page.getByRole('button', { name: 'Content assistant', exact: true }).click();
-          await expect(page.getByRole('complementary', { name: 'Coworker' })).toBeVisible();
+          await expect(page.getByRole('complementary', { name: 'Coworker' })).toBeVisible({
+            timeout: 30000,
+          });
         }
         break;
       } catch (error) {

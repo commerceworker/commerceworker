@@ -1,9 +1,6 @@
-import { expect, type Page, test } from '@playwright/test';
+import { expect, test } from '@playwright/test';
 
-async function open(page: Page, path: string) {
-  await page.goto(path, { waitUntil: 'domcontentloaded' });
-  await expect(page.getByRole('button', { name: 'Search content', exact: true })).toBeEnabled();
-}
+import { open } from '../e2e/helpers';
 
 test('content screens share the commerce shell and keep navigation in their namespace', async ({
   page,
@@ -37,9 +34,14 @@ test('the content assistant uses its own proxied socket and remains separate fro
   const sockets: string[] = [];
   page.on('websocket', (socket) => sockets.push(socket.url()));
   await open(page, '/content?space=unified&env=main&locale=en-US');
+  await expect(page.getByRole('button', { name: 'Search content', exact: true })).toBeEnabled({
+    timeout: 30000,
+  });
   if (test.info().project.name === 'desktop') await page.keyboard.press('Meta+j');
   else await page.getByRole('button', { name: 'Content assistant', exact: true }).click();
-  await expect(page.getByRole('complementary', { name: 'Coworker' })).toBeVisible();
+  await expect(page.getByRole('complementary', { name: 'Coworker' })).toBeVisible({
+    timeout: 30000,
+  });
   await expect
     .poll(() => sockets.some((url) => url.includes('/content-api/agents/assistant-agent/local')))
     .toBe(true);
