@@ -2,9 +2,7 @@ import { expect, type Page, test } from '@playwright/test';
 
 async function open(page: Page, path: string) {
   await page.goto(path, { waitUntil: 'domcontentloaded' });
-  await page.waitForFunction(() =>
-    Boolean((window as unknown as { __reactRouterDataRouter?: object }).__reactRouterDataRouter),
-  );
+  await expect(page.getByRole('button', { name: 'Search content', exact: true })).toBeEnabled();
 }
 
 test('content screens share the commerce shell and keep navigation in their namespace', async ({

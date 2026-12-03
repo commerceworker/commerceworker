@@ -39,11 +39,9 @@ export default async function warm(config: FullConfig) {
         await page.goto(`${base}${path}?space=unified&env=main&locale=en-US`, {
           waitUntil: 'domcontentloaded',
         });
-        await page.waitForFunction(() =>
-          Boolean(
-            (window as unknown as { __reactRouterDataRouter?: object }).__reactRouterDataRouter,
-          ),
-        );
+        await expect(
+          page.getByRole('button', { name: 'Search content', exact: true }),
+        ).toBeEnabled();
         if (path === '/content/entries') {
           await page.getByRole('link', { name: 'Article', exact: true }).last().click();
           await expect(
