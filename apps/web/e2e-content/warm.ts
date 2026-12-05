@@ -1,7 +1,5 @@
 import { devices, expect, type FullConfig, webkit } from '@playwright/test';
 
-import { open } from '../e2e/helpers';
-
 /** As in the commerce harness, discover lazy dev dependencies before a test starts interacting. */
 export default async function warm(config: FullConfig) {
   const browser = await webkit.launch();
@@ -38,7 +36,14 @@ export default async function warm(config: FullConfig) {
   for (const path of ['/content/entries', '/content/assets', '/content/settings', '/content']) {
     for (let attempt = 0; attempt < 3; attempt++) {
       try {
-        await open(page, `${base}${path}?space=unified&env=main&locale=en-US`);
+        await page.goto(`${base}${path}?space=unified&env=main&locale=en-US`, {
+          waitUntil: 'domcontentloaded',
+        });
+        await page.waitForFunction(() =>
+          Boolean(
+            (window as unknown as { __reactRouterDataRouter?: object }).__reactRouterDataRouter,
+          ),
+        );
         if (path === '/content/entries') {
           await page.getByRole('link', { name: 'Article', exact: true }).last().click();
           await expect(

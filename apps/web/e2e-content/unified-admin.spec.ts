@@ -1,6 +1,11 @@
-import { expect, test } from '@playwright/test';
+import { expect, type Page, test } from '@playwright/test';
 
-import { open } from '../e2e/helpers';
+async function open(page: Page, path: string) {
+  await page.goto(path, { waitUntil: 'domcontentloaded' });
+  await page.waitForFunction(() =>
+    Boolean((window as unknown as { __reactRouterDataRouter?: object }).__reactRouterDataRouter),
+  );
+}
 
 test('content screens share the commerce shell and keep navigation in their namespace', async ({
   page,
