@@ -9,6 +9,7 @@ import { fingerprintOf } from './api';
 import type { Principal } from './roles';
 
 export const BUSINESS_AUDIT_ACTIONS = {
+  'import.confirmed': 'Confirmed a CSV import',
   'order.started': 'Started an order',
   'order.cancelled': 'Cancelled an order',
   'order.release_failed': 'Could not release what an ended order held',
@@ -173,6 +174,7 @@ export const AUDIT_GROUPS = {
   purchase_order: 'Purchase orders',
   quote: 'Quotes',
   catalog: 'Catalog',
+  import: 'CSV imports',
   plugin: 'Plugins',
   personal_data: 'Personal data',
 } as const;

@@ -54,8 +54,13 @@ export default async function warm(config: FullConfig) {
           await page.keyboard.press('Escape');
         }
         if (path === '/content') {
+          await expect(
+            page.getByRole('button', { name: 'Search content', exact: true }),
+          ).toBeEnabled({ timeout: 30000 });
           await page.getByRole('button', { name: 'Content assistant', exact: true }).click();
-          await expect(page.getByRole('complementary', { name: 'Coworker' })).toBeVisible();
+          await expect(page.getByRole('complementary', { name: 'Coworker' })).toBeVisible({
+            timeout: 30000,
+          });
         }
         break;
       } catch (error) {

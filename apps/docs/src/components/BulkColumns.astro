@@ -1,0 +1,18 @@
+---
+import { BULK_COLUMNS, BULK_KIND_LABELS, BULK_KINDS } from '@commerceworker/core';
+---
+
+<table>
+  <thead>
+    <tr><th>File</th><th>Required columns</th><th>Optional columns</th></tr>
+  </thead>
+  <tbody>
+    {BULK_KINDS.map((kind) => (
+      <tr>
+        <th scope="row">{BULK_KIND_LABELS[kind]}</th>
+        <td><code>{BULK_COLUMNS[kind].required.join(', ')}</code></td>
+        <td><code>{BULK_COLUMNS[kind].optional.join(', ')}</code></td>
+      </tr>
+    ))}
+  </tbody>
+</table>

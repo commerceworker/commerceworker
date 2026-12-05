@@ -14,6 +14,7 @@ import { d1AuthStore } from '@commerceworker/db/auth-store';
 import { d1BackOffice } from '@commerceworker/db/back-office';
 import { d1BalanceStore } from '@commerceworker/db/balance-store';
 import { d1BudgetStore } from '@commerceworker/db/budget-store';
+import { d1BulkJobStore } from '@commerceworker/db/bulk-job-store';
 import { d1CartRecords } from '@commerceworker/db/cart-records';
 import { d1CompanyDirectory } from '@commerceworker/db/company-directory';
 import { d1FlowStore } from '@commerceworker/db/flow-store';
@@ -66,6 +67,8 @@ const systemClock: Clock = { now: () => new Date() };
 
 /** The workspace's members, their API tokens and its settings. */
 export const workspaceStore = (): WorkspaceStore => d1WorkspaceStore(env.DB, systemClock);
+
+export const bulkJobStore = () => d1BulkJobStore(env.DB);
 
 /** Customers, products, promotions and the price chain. */
 export const pricingStore = (): PricingStore => d1PricingStore(env.DB, systemClock);

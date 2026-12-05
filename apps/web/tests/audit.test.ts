@@ -148,6 +148,7 @@ suite('audit vocabulary', () => {
       'purchase_order',
       'quote',
       'catalog',
+      'import',
       'plugin',
       'personal_data',
     ]);

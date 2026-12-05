@@ -65,7 +65,7 @@ import {
   verifyTaxCertificate,
 } from './tax-certificates';
 import { ucpProfile } from './ucp/config';
-import { d1Reachable, d1Writable, orderRecords } from './wire';
+import { bulkJobStore, d1Reachable, d1Writable, orderRecords } from './wire';
 
 /** A binding call without an actor the web app signed for it. */
 const UNSIGNED = { ok: false as const, error: 'This call must name who is acting.' };
@@ -87,6 +87,22 @@ export class EngineApi extends WorkerEntrypoint<Env> implements EngineRpc {
 
   private agent(orderId: string) {
     return orderAgent(this.env, orderId);
+  }
+
+  async startBulkImport(id: string, signed: SignedActor) {
+    const actor = await rpcActor(this.env, signed, `bulk-import:${id}`);
+    if (actor?.kind !== 'staff' || !atLeast(actor.role, 'operator'))
+      throw new Error('Operator role required.');
+    const job = await bulkJobStore(this.env).get(id);
+    if (!job) throw new Error('Unknown import.');
+    if (job.status !== 'queued') return;
+    try {
+      await this.env.BULK_IMPORT.create({ id, params: {} });
+    } catch (err) {
+      // A retry can arrive after the instance was created but before its first step.
+      const instance = await this.env.BULK_IMPORT.get(id);
+      if ((await instance.status()).status === 'unknown') throw err;
+    }
   }
 
   startOrder(input: StartOrderInput) {

@@ -210,3 +210,4 @@
 
 ^apps/web/(app/(routes/content[^/]*\.tsx|routes/content/|lib/content[^/]*\.ts)|workers/content-identity\.ts$)	docs/content/admin-ui.md docs/content/architecture.md docs/content/auth-and-rbac.md content/guides/team-and-roles	prose
 ^packages/content-admin/src/	docs/content/admin-ui.md	prose
+^(packages/core/src/(bulk|csv)|packages/application/src/commerce/bulk-import|apps/engine/src/bulk-import|apps/web/app/(routes/imports[^/]*|lib/imports\.server))\.tsx?$	guides/imports	prose
