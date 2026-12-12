@@ -1,0 +1,34 @@
+{
+  "name": "@commerce-primitives/checkout",
+  "version": "0.1.0",
+  "license": "MIT",
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "publishConfig": {
+    "exports": {
+      ".": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      }
+    }
+  },
+  "files": [
+    "dist",
+    "src"
+  ],
+  "engines": {
+    "node": ">=24"
+  },
+  "dependencies": {
+    "@commerce-primitives/util": "workspace:*",
+    "@commerce-primitives/events": "workspace:*",
+    "@commerce-primitives/cart": "workspace:*",
+    "@commerce-primitives/pricing": "workspace:*",
+    "@commerce-primitives/inventory": "workspace:*",
+    "@commerce-primitives/payment": "workspace:*",
+    "@commerce-primitives/order": "workspace:*"
+  }
+}

@@ -1,0 +1,229 @@
+import { boundedList, fields, identifier, natural, requireValid } from '@commerce-primitives/util';
+import type { StockRef } from './stock.ts';
+export type HoldLine =
+  | Readonly<{ kind: 'digital'; lineId: string; quantity: number }>
+  | (StockRef & Readonly<{ kind: 'physical'; lineId: string; quantity: number }>);
+export type HoldRequest = Readonly<{ id: string; checkoutId: string; lines: readonly HoldLine[] }>;
+export type ReservationSlice = StockRef &
+  Readonly<{ lineId: string; quantity: number; consumed: number; released: number }>;
+export function remainingReservationQuantity(
+  slice: Pick<ReservationSlice, 'quantity' | 'consumed' | 'released'>,
+): number {
+  const quantity = natural(slice.quantity, 1);
+  const unconsumed = quantity - natural(slice.consumed, 0, quantity);
+  return unconsumed - natural(slice.released, 0, unconsumed);
+}
+export type Reservation = Readonly<{
+  id: string;
+  tenant: string;
+  checkoutId: string;
+  orderId: string | null;
+  version: number;
+  expiresAt: number;
+  state: 'held' | 'allocated' | 'released' | 'consumed' | 'expired';
+  slices: readonly ReservationSlice[];
+}>;
+export type DispatchSlice = Readonly<{ lineId: string; location: string; quantity: number }>;
+export type Settlement =
+  | Readonly<{ id: string; kind: 'allocate'; checkoutId: string; orderId: string }>
+  | Readonly<{ id: string; kind: 'release'; checkoutId: string; orderId?: string }>
+  | Readonly<{ id: string; kind: 'dispatch'; orderId: string; lines: readonly DispatchSlice[] }>
+  | Readonly<{ id: string; kind: 'expire' }>;
+export function holdRequest(r: HoldRequest, maxLines: number, maxQuantity: number): HoldRequest {
+  fields(r, ['id', 'checkoutId', 'lines']);
+  const seen = new Set<string>(),
+    skus = new Map<string, string>();
+  const lines = boundedList(r.lines, maxLines).map((l): HoldLine => {
+    const lineId = identifier(l.lineId),
+      quantity = natural(l.quantity, 1, maxQuantity);
+    if (l.kind === 'digital') {
+      fields(l, ['lineId', 'kind', 'quantity']);
+      requireValid(!skus.has(lineId));
+      skus.set(lineId, '');
+      return { kind: 'digital', lineId, quantity };
+    }
+    fields(l, ['lineId', 'kind', 'quantity', 'sku', 'location']);
+    requireValid(l.kind === 'physical');
+    const sku = identifier(l.sku),
+      location = identifier(l.location),
+      k = `${lineId}/${location}`;
+    requireValid(!seen.has(k) && (!skus.has(lineId) || skus.get(lineId) === sku));
+    seen.add(k);
+    skus.set(lineId, sku);
+    return { kind: 'physical', lineId, quantity, sku, location };
+  });
+  requireValid(lines.length > 0);
+  return { id: identifier(r.id), checkoutId: identifier(r.checkoutId), lines };
+}
+export function settlement(a: Settlement, maxLines: number, maxQuantity: number): Settlement {
+  const id = identifier(a.id);
+  switch (a.kind) {
+    case 'allocate':
+      fields(a, ['kind', 'id', 'checkoutId', 'orderId']);
+      return {
+        kind: a.kind,
+        id,
+        checkoutId: identifier(a.checkoutId),
+        orderId: identifier(a.orderId),
+      };
+    case 'release':
+      fields(a, ['kind', 'id', 'checkoutId', 'orderId']);
+      return {
+        kind: a.kind,
+        id,
+        checkoutId: identifier(a.checkoutId),
+        ...(a.orderId === undefined ? {} : { orderId: identifier(a.orderId) }),
+      };
+    case 'expire':
+      fields(a, ['kind', 'id']);
+      return { kind: a.kind, id };
+    case 'dispatch': {
+      fields(a, ['kind', 'id', 'orderId', 'lines']);
+      const seen = new Set<string>();
+      boundedList(a.lines, maxLines);
+      const lines = a.lines.map((l) => {
+        fields(l, ['lineId', 'location', 'quantity']);
+        const lineId = identifier(l.lineId),
+          location = identifier(l.location),
+          k = `${lineId}/${location}`;
+        requireValid(!seen.has(k));
+        seen.add(k);
+        return { lineId, location, quantity: natural(l.quantity, 1, maxQuantity) };
+      });
+      return { id, kind: a.kind, orderId: identifier(a.orderId), lines };
+    }
+    default:
+      throw new TypeError('Invalid settlement');
+  }
+}
+export function decodeReservation(v: unknown, maxLines = 100, maxQuantity = 9999): Reservation {
+  fields(v, ['id', 'tenant', 'checkoutId', 'orderId', 'version', 'expiresAt', 'state', 'slices']);
+  const state = v.state;
+  requireValid(
+    state === 'held' ||
+      state === 'allocated' ||
+      state === 'consumed' ||
+      state === 'released' ||
+      state === 'expired',
+  );
+  const orderId = v.orderId === null ? null : identifier(v.orderId);
+  if (state === 'allocated' || state === 'consumed') requireValid(orderId);
+  if (state === 'held' || state === 'expired') requireValid(orderId === null);
+  requireValid(Array.isArray(v.slices));
+  const seen = new Set<string>();
+  const skuByLine = new Map<string, string>();
+  const slices = boundedList(v.slices, maxLines).map((s: unknown) => {
+    fields(s, ['lineId', 'sku', 'location', 'quantity', 'consumed', 'released']);
+    const quantity = natural(s.quantity, 1, maxQuantity),
+      consumed = natural(s.consumed, 0, quantity),
+      released = natural(s.released, 0, quantity - consumed);
+    const lineId = identifier(s.lineId),
+      sku = identifier(s.sku),
+      location = identifier(s.location),
+      key = `${lineId}/${location}`;
+    const previousSku = skuByLine.get(lineId);
+    requireValid(!seen.has(key) && (previousSku === undefined || previousSku === sku));
+    seen.add(key);
+    skuByLine.set(lineId, sku);
+    if (state === 'held') requireValid(consumed + released === 0);
+    if (state === 'consumed') requireValid(consumed === quantity);
+    if (state === 'expired') requireValid(released === quantity);
+    if (state === 'allocated') requireValid(released === 0);
+    if (state === 'released')
+      requireValid(consumed + released === quantity && (orderId !== null || consumed === 0));
+    return { lineId, sku, location, quantity, consumed, released };
+  });
+  if ((state === 'allocated' || state === 'released') && slices.length > 0)
+    requireValid(slices.some((s) => s.consumed < s.quantity));
+  return {
+    id: identifier(v.id),
+    tenant: identifier(v.tenant),
+    checkoutId: identifier(v.checkoutId),
+    orderId,
+    version: natural(v.version, 1),
+    expiresAt: natural(v.expiresAt),
+    state,
+    slices,
+  };
+}
+export function verifyReservationHold(
+  tenant: string,
+  request: HoldRequest,
+  value: unknown,
+  maxLines = 100,
+  maxQuantity = 9999,
+): Reservation {
+  const expected = holdRequest(request, maxLines, maxQuantity);
+  const held = decodeReservation(value, maxLines, maxQuantity);
+  requireValid(
+    held.tenant === identifier(tenant) &&
+      held.id === expected.id &&
+      held.checkoutId === expected.checkoutId &&
+      held.version === 1 &&
+      held.state === 'held',
+  );
+  const physical = new Map(
+    expected.lines
+      .filter((line) => line.kind === 'physical')
+      .map((line) => [`${line.lineId}/${line.location}`, line]),
+  );
+  requireValid(physical.size === held.slices.length);
+  for (const slice of held.slices) {
+    const line = physical.get(`${slice.lineId}/${slice.location}`);
+    requireValid(line && line.sku === slice.sku && line.quantity === slice.quantity);
+  }
+  return held;
+}
+export function decideSettlement(
+  reservation: Reservation,
+  action: Settlement,
+  at: number,
+  maxLines = 100,
+  maxQuantity = 9999,
+): Reservation {
+  const r = decodeReservation(reservation, maxLines, maxQuantity),
+    a = settlement(action, maxLines, maxQuantity);
+  natural(at);
+  requireValid(r.id === a.id);
+  const next = { ...r, version: natural(r.version + 1) };
+  switch (a.kind) {
+    case 'allocate':
+      requireValid(r.state === 'held' && a.checkoutId === r.checkoutId && at < r.expiresAt);
+      return { ...next, state: 'allocated', orderId: a.orderId };
+    case 'expire':
+    case 'release': {
+      if (a.kind === 'expire') requireValid(r.state === 'held' && at >= r.expiresAt);
+      else
+        requireValid(
+          (r.state === 'held' || r.state === 'allocated') &&
+            a.checkoutId === r.checkoutId &&
+            (a.orderId ?? null) === r.orderId,
+        );
+      return {
+        ...next,
+        state: r.state === 'held' && at >= r.expiresAt ? 'expired' : 'released',
+        slices: r.slices.map((s) => ({ ...s, released: s.quantity - s.consumed })),
+      };
+    }
+    case 'dispatch': {
+      requireValid(
+        r.state === 'allocated' &&
+          a.orderId === r.orderId &&
+          (a.lines.length > 0 || r.slices.length === 0),
+      );
+      const moves = new Map(a.lines.map((l) => [`${l.lineId}/${l.location}`, l.quantity]));
+      const slices = r.slices.map((s) => {
+        const k = `${s.lineId}/${s.location}`,
+          q = moves.get(k) ?? 0;
+        moves.delete(k);
+        return { ...s, consumed: natural(s.consumed + q, 0, s.quantity) };
+      });
+      requireValid(moves.size === 0);
+      return {
+        ...next,
+        slices,
+        state: slices.every((s) => s.quantity === s.consumed) ? 'consumed' : 'allocated',
+      };
+    }
+  }
+}

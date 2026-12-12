@@ -1,0 +1,31 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "rootDir": "src",
+    "outDir": "dist"
+  },
+  "include": ["src"],
+  "references": [
+    {
+      "path": "../util"
+    },
+    {
+      "path": "../money"
+    },
+    {
+      "path": "../events"
+    },
+    {
+      "path": "../pricing"
+    },
+    {
+      "path": "../fulfillment"
+    },
+    {
+      "path": "../inventory"
+    },
+    {
+      "path": "../payment"
+    }
+  ]
+}

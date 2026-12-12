@@ -1,0 +1,50 @@
+{
+  "files": [],
+  "references": [
+    {
+      "path": "packages/util"
+    },
+    {
+      "path": "packages/money"
+    },
+    {
+      "path": "packages/events"
+    },
+    {
+      "path": "packages/catalog"
+    },
+    {
+      "path": "packages/promotion"
+    },
+    {
+      "path": "packages/tax"
+    },
+    {
+      "path": "packages/shipping"
+    },
+    {
+      "path": "packages/pricing"
+    },
+    {
+      "path": "packages/cart"
+    },
+    {
+      "path": "packages/inventory"
+    },
+    {
+      "path": "packages/payment"
+    },
+    {
+      "path": "packages/security"
+    },
+    {
+      "path": "packages/fulfillment"
+    },
+    {
+      "path": "packages/order"
+    },
+    {
+      "path": "packages/checkout"
+    }
+  ]
+}

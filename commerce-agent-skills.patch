@@ -1,0 +1,92 @@
+diff --git a/.agents/skills/commerce-packed-exports/SKILL.md b/.agents/skills/commerce-packed-exports/SKILL.md
+new file mode 100644
+index 0000000..e5ba20f
+--- /dev/null
++++ b/.agents/skills/commerce-packed-exports/SKILL.md
+@@ -0,0 +1,24 @@
++---
++name: commerce-packed-exports
++description: Change or troubleshoot a commerce-primitives public entry point when workspace resolution, packed declarations, or consumer runtime behavior is involved.
++---
++
++# Verify a packed export
++
++**Use when** adding, renaming or removing an entry point, or investigating a consumer failure after workspace checks pass. Registry publishing and deployment are outside this workflow.
++
++**Prerequisites.** Run from the repository root with Node 24+, the pinned pnpm, and workspace dependencies installed using `pnpm install --frozen-lockfile`. The host smoke suite uses workerd and a local Chrome or Chromium executable. Set `CHROME_BIN` if the harness cannot locate the executable. The final matrix needs Docker Compose and access to its daemon.
++
++1. Read `docs/design.md` before changing the public API. Trace the intended consumer import through the package barrel and manifest. For a worked example, `packages/events/package.json` maps the main and testing entries to TypeScript in workspace `exports` and to declaration and JavaScript files in `publishConfig.exports`.
++2. Check export parity and bundle size with `pnpm size`. Each public entry needs an explicit budget in `scripts/check-size.ts`. When removing an entry, remove its obsolete budget. For a size regression, inspect which dependencies the barrel pulls into the bundle.
++3. Check the actual import and use case in `scripts/dist-smoke/smoke.ts`. The harness generates namespace imports from published subpaths. A consumer assertion exercises a particular named export or signature. The smoke sources are type-checked in the packed consumer and excluded from `tsconfig.test.json`.
++4. Run the two commands in order.
++
++   ```sh
++   pnpm test:dist
++   pnpm test:dist:runtimes
++   ```
++
++**Verification.** The first command builds, packs, installs, checks shipped declarations, and exercises Node, workerd and Chrome. The second uses that installed consumer on Node 24, Node 26, Bun and Deno. Record the first failing stage and runtime when diagnosing a failure.
++
++**Gotchas.** The packed import probe only enumerates published subpaths. A workspace-only subpath can disappear from the probe; the parity check in step 2 catches that mismatch. For a resolution error inspect the installed manifest and declarations under `.dist-smoke/node_modules`. Make the correction in the package source, manifest or smoke fixture. Running the build cleans `.dist-smoke`, so regenerate it with `pnpm test:dist` before retrying the Docker matrix.
+diff --git a/.agents/skills/commerce-payment-recovery/SKILL.md b/.agents/skills/commerce-payment-recovery/SKILL.md
+new file mode 100644
+index 0000000..8d20d41
+--- /dev/null
++++ b/.agents/skills/commerce-payment-recovery/SKILL.md
+@@ -0,0 +1,25 @@
++---
++name: commerce-payment-recovery
++description: Diagnose or change interrupted payment attempts and checkout compensation in commerce-primitives when processor evidence is delayed, missing, or ambiguous.
++---
++
++# Recover an interrupted payment
++
++**Use when** changing submission, reconciliation, or compensation across a failure boundary. For ordinary checkout transition rules, start with `packages/checkout/test/lifecycle.test.ts`. Live processor operations are outside this workflow.
++
++**Prerequisites.** Run from the repository root with Node 24+ and workspace dependencies installed using `pnpm install --frozen-lockfile`. The tests use a simulated processor. The SQLite suite needs a writable temporary directory.
++
++1. Identify the last committed decision. Trace the attempt in `packages/payment/src/payment-service.ts` and, for checkout, the cart, hold and due work in `packages/checkout/src/checkout-service.ts`. Record the original attempt ID, local result, stop marker, submission deadline and retention cutoff. A receipt answers what the command returned. Provider lookup answers what happened externally.
++2. Apply the lookup table under “When a payment attempt can be submitted again” in `docs/design.md`. A timely definitive absence permits submission with the original attempt ID only while the attempt is pending and submission is enabled. Check outcome identity and amounts against `packages/payment/src/provider.ts`. Keep uncertain outcomes recoverable.
++3. Reproduce the failed boundary. For a lost response after an external effect, retain the simulated processor while reopening storage and rebuilding services. For cancellation or expiry, inspect the cart lock, stock holds and void or refund alongside the checkout status. Use the clock and crash fixtures in the tests below.
++4. Run the relevant suites from the root.
++
++   ```sh
++   node --test packages/payment/test/payment.test.ts
++   node --test examples/checkout/test/checkout.test.ts
++   node --test examples/sqlite/node-test/checkout.test.ts
++   ```
++
++**Verification.** Assert the number of provider effects and the recovered local state. For a lost approval response, verify the existing authorization is adopted. For concurrent submissions, distinguish calls from effects: the provider may receive the original attempt ID twice and must deduplicate it. Replay after completed recovery should preserve audit history.
++
++**Gotchas.** For a pending checkout authorization, definitive absence after the deadline can settle the attempt only if lookup started at or after the deadline and finished before its recorded cutoff. Absence after retention is inconclusive. An outstanding challenge needs a definitive outcome. Resetting the simulated processor during a lost-response test destroys the evidence needed to distinguish these cases.
+diff --git a/.agents/skills/commerce-store-conformance/SKILL.md b/.agents/skills/commerce-store-conformance/SKILL.md
+new file mode 100644
+index 0000000..1e3b1e8
+--- /dev/null
++++ b/.agents/skills/commerce-store-conformance/SKILL.md
+@@ -0,0 +1,25 @@
++---
++name: commerce-store-conformance
++description: Implement or verify a commerce-primitives CommerceStore or EventReader adapter when atomic commits, receipt replay, concurrency, or event pagination changes.
++---
++
++# Verify a store implementation
++
++**Use when** changing storage behavior shared by commerce services or testing a new implementation of either port. Schema migrations, backups and service-level payment reconciliation have separate owners.
++
++**Prerequisites.** Run from the repository root with Node 24+ and workspace dependencies installed using `pnpm install --frozen-lockfile`. The SQLite tests use Node's built-in SQLite and create temporary files. They need a writable temporary directory.
++
++1. Trace the port in `packages/events/src/index.ts` and read its executable contract in `packages/events/src/testing.ts`. Follow `packages/events/test/events.test.ts` for an in-memory or decorated implementation. For persistence, follow the fixture in `examples/sqlite/node-test/store.test.ts`: two independently opened connections share one temporary database.
++2. Exercise `testCommerceStore` through `@commerce-primitives/events/testing` with two clients and a reader observing the same data. Confirm that receipt lookup precedes version and expiry checks. Replaying the original key and digest returns the original receipt. Reusing the key with a changed digest produces an idempotency conflict.
++3. For changes to commit behavior, test a stale dependency or a late failure. Compare records, receipts, events and due entries before and after. For durability, close and reopen after a successful commit whose caller missed the reply, then replay the exact command.
++4. Exercise `testEventReader` for reader implementations. Seed at least two events under the test tenant, or reuse the fixture populated by the store contract as the SQLite test does. Test paging and polling across the last page when changing cursors.
++5. Run the reference suites and the test for the implementation under change.
++
++   ```sh
++   node --test packages/events/test/events.test.ts
++   node --test examples/sqlite/node-test/store.test.ts
++   ```
++
++**Verification.** Competing writes under different command keys against the same expected version yield one winner. Concurrent identical commands recover the same receipt and event IDs. A failed guard leaves all transaction outputs intact. A reader sees only its tenant's ordered events.
++
++**Gotchas.** Two separate in-memory databases cannot test competing writers. Open two clients on the same backing store. When the event page has no next page, retain its checkpoint after processing so a later poll resumes from that position. For SQLite contention, distinguish a transient writer-lock failure from a stale-version conflict when asserting the result.

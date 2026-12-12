@@ -1,0 +1,10 @@
+{
+  "name": "@commerce-examples/foundations",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@commerce-primitives/money": "workspace:*",
+    "@commerce-primitives/util": "workspace:*",
+    "@commerce-primitives/events": "workspace:*"
+  }
+}

@@ -1,0 +1,14 @@
+{
+  "name": "@commerce-examples/quotes",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@commerce-primitives/catalog": "workspace:*",
+    "@commerce-primitives/money": "workspace:*",
+    "@commerce-primitives/pricing": "workspace:*",
+    "@commerce-primitives/promotion": "workspace:*",
+    "@commerce-primitives/shipping": "workspace:*",
+    "@commerce-primitives/tax": "workspace:*",
+    "@commerce-primitives/util": "workspace:*"
+  }
+}

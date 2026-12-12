@@ -1,0 +1,12 @@
+{
+  "name": "@commerce-examples/financial",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@commerce-primitives/payment": "workspace:*",
+    "@commerce-primitives/security": "workspace:*",
+    "@commerce-primitives/events": "workspace:*",
+    "@commerce-primitives/util": "workspace:*",
+    "@commerce-primitives/money": "workspace:*"
+  }
+}

@@ -1,0 +1,22 @@
+export { InsufficientStockError } from './insufficient-stock-error.ts';
+export { InventoryBusyError } from './inventory-busy-error.ts';
+export { type InventoryLimits, InventoryService } from './inventory-service.ts';
+export { verifyPurchaseStock } from './purchase-stock.ts';
+export {
+  type DispatchSlice,
+  decideSettlement,
+  type HoldLine,
+  type HoldRequest,
+  type Reservation,
+  type ReservationSlice,
+  remainingReservationQuantity,
+  type Settlement,
+  verifyReservationHold,
+} from './reservation.ts';
+export {
+  availableStock,
+  type HeldStock,
+  type StockLevel,
+  type StockRef,
+  stockKey,
+} from './stock.ts';

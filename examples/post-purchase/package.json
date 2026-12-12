@@ -1,0 +1,14 @@
+{
+  "name": "@commerce-examples/post-purchase",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@commerce-primitives/util": "workspace:*",
+    "@commerce-primitives/events": "workspace:*",
+    "@commerce-primitives/order": "workspace:*",
+    "@commerce-primitives/payment": "workspace:*",
+    "@commerce-primitives/pricing": "workspace:*",
+    "@commerce-primitives/inventory": "workspace:*",
+    "@commerce-primitives/money": "workspace:*"
+  }
+}
