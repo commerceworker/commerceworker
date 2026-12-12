@@ -26,6 +26,7 @@ apportionTax checks every amount against the bucket's stated rate. Rates apply t
 
 `tolerance` is in minor units and defaults to 1, which allows for a provider that rounds differently. It accepts 0 to 100. A response that claims one rate and charges another, or whose basis does not match its amounts, throws `CommerceError('invalid')`.
 
+<!-- readme-test: skip -->
 ```ts
 apportionTax(bucket, bucket.rounding, 101, { includedBps: 1000, tolerance: 0 })
 ```

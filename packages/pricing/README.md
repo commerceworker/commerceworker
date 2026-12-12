@@ -4,6 +4,7 @@ Add the workspace dependency with `workspace:*`. QuoteEngine takes a CatalogRead
 
 Run the following example from examples/quotes in the workspace. The fixture supplies all four providers.
 
+<!-- readme-test: cwd=examples/quotes -->
 ```ts
 import { QuoteEngine } from '@commerceworker/pricing'
 import { basket } from './basket.ts'

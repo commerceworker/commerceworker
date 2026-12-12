@@ -20,6 +20,6 @@ When a change touches package manifests, exports, the build or anything runtime-
 - Add or update tests with every behavior change. A bug fix should include a test that fails without it.
 - A new implementation of a port must pass that port's conformance suite from the package's `/testing` entry point.
 - New external dependencies need maintainer approval.
-- Update the package README and `docs/design.md` when behavior or a public API changes.
+- Update the package README and `docs/design.md` when behavior or a public API changes. `pnpm test` runs every `ts` block in a package README as a program. Mark a fragment with `<!-- readme-test: skip -->` on the line before it.
 
 Report security issues privately as described in [SECURITY.md](SECURITY.md), not in a public issue.
