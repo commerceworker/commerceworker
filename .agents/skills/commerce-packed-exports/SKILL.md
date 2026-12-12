@@ -5,7 +5,7 @@ description: Change or troubleshoot a commerceworker public entry point when wor
 
 # Verify a packed export
 
-**Use when** adding, renaming or removing an entry point, or investigating a consumer failure after workspace checks pass. Registry publishing and deployment are outside this workflow.
+**Use when** adding, renaming or removing an entry point, or investigating a consumer failure after workspace checks pass. For a new package, start with `commerce-new-package`. Registry publishing and deployment are outside this workflow.
 
 **Prerequisites.** Run from the repository root with Node 24+, the pinned pnpm, and workspace dependencies installed using `pnpm install --frozen-lockfile`. The host smoke suite uses workerd and a local Chrome or Chromium executable. Set `CHROME_BIN` if the harness cannot locate the executable. The final matrix needs Docker Compose and access to its daemon.
 
