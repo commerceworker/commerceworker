@@ -18,19 +18,22 @@ export type Fulfillment = Readonly<{
   lines: readonly FulfillmentLine[];
 }>;
 export type FulfillmentCommand = 'allocate' | 'dispatch' | 'deliver' | 'cancel';
-/** Bounds for decideFulfillment. Defaults: 100 slices and quantity 9,999 per slice. */
+/**
+ * Bounds for decideFulfillment. Defaults: 100 slices and quantity 1,000,000 per slice, the highest
+ * line quantity cart, inventory and order can admit, so stored fulfillments always stay workable.
+ */
 export interface FulfillmentLimits {
   readonly maxLines?: number;
   readonly maxQuantity?: number;
 }
 function fulfillmentLimits(limits: number | FulfillmentLimits): Required<FulfillmentLimits> {
-  if (typeof limits === 'number') return { maxLines: integer(limits), maxQuantity: 9999 };
+  if (typeof limits === 'number') return { maxLines: integer(limits), maxQuantity: 1_000_000 };
   if (limits === null || typeof limits !== 'object') throw new TypeError('Invalid limits');
   for (const key of Object.keys(limits))
     if (key !== 'maxLines' && key !== 'maxQuantity') throw new RangeError('Unknown limit');
   return {
     maxLines: integer(limits.maxLines ?? 100),
-    maxQuantity: integer(limits.maxQuantity ?? 9999, 1, 1_000_000),
+    maxQuantity: integer(limits.maxQuantity ?? 1_000_000, 1, 1_000_000),
   };
 }
 export function fulfillmentLines(
@@ -74,7 +77,7 @@ export function fulfillment(input: Fulfillment, limit = 100): Fulfillment {
 }
 /**
  * Applies a transition. The third argument is either the slice limit (legacy form) or
- * `FulfillmentLimits`; both enforce a per-slice quantity limit, 9,999 by default.
+ * `FulfillmentLimits`; both enforce a per-slice quantity limit, 1,000,000 by default.
  */
 export function decideFulfillment(
   input: Fulfillment,

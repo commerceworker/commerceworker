@@ -8,7 +8,6 @@ import {
   writeEntity,
 } from '@commerceworker/events';
 import {
-  AbortedError,
   boundedList,
   type Clock,
   type Context,
@@ -126,16 +125,14 @@ export class CheckoutRecovery {
           items.push(checkoutId);
         } catch (error) {
           checkAbort(s);
-          if (error instanceof AbortedError) throw error;
           if (error instanceof VersionConflictError) continue;
           const cause = safeDiagnostic(error);
           failures.push({ id: checkoutId, ...cause });
           try {
             if ((await this.#defer(ctx, checkoutId, cause.code, s)).parked) parked.push(checkoutId);
-          } catch (deferral) {
+          } catch {
             // The failure is already reported; the entry stays due and the next scan retries.
             checkAbort(s);
-            if (deferral instanceof AbortedError) throw deferral;
           }
         }
       }

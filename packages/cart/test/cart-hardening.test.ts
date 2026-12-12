@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { type CartCommand, CartService, cartCommand, decideCart } from '@commerceworker/cart';
 import type { Command, CommerceStore } from '@commerceworker/events';
 import { MemoryCommerceStore } from '@commerceworker/events/testing';
-import { CommerceError, type Context, id } from '@commerceworker/util';
+import { AbortedError, CommerceError, type Context, id } from '@commerceworker/util';
 import { ManualClock } from '@commerceworker/util/testing';
 
 const ctx: Context = { tenant: id('shop'), correlation: id('test') },
@@ -298,4 +298,24 @@ test('a failed expiry that races a settling command does not requeue the cart', 
   assert.equal((await service.load(ctx, 'basket', signal))?.status, 'expired');
   clock.advance(100_000_000);
   assert.deepEqual((await store.due(ctx, { queue: 'cart_expiry' }, signal)).items, []);
+});
+
+test("an adapter's own cancellation fails one cart, not the whole sweep", async () => {
+  const { clock, store, service } = setup();
+  for (const cartId of ['a', 'stuck', 'c'])
+    await service.apply(command(`create_${cartId}`, 0), cartId, create, signal);
+  clock.advance(10);
+  const worker = new CartService(
+    wrap(store, {
+      load: async (scope, key, s) => {
+        if (key.kind === 'cart' && key.id === 'stuck') throw new AbortedError();
+        return store.load(scope, key, s);
+      },
+    }),
+    { clock },
+  );
+  const page = await worker.expire(ctx, null, 10, signal);
+  assert.deepEqual(page.items, ['a', 'c']);
+  assert.deepEqual(page.failures, [{ id: 'stuck', code: 'aborted' }]);
+  await assert.rejects(worker.expire(ctx, null, 10, AbortSignal.abort()), { code: 'aborted' });
 });

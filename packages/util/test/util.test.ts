@@ -7,6 +7,7 @@ import {
   fields,
   id,
   identifier,
+  operationError,
   RetryingOperation,
   SystemClock,
   safeDiagnostic,
@@ -305,4 +306,35 @@ test('decorators honor an abort before delivering success and strip unsafe error
     );
   }
   assert.deepEqual(sink.events, [{ outcome: 'failed' }, { outcome: 'failed' }]);
+});
+
+test('retry and trace decorators rebuild errors by default and honor a guarded mapper', async () => {
+  class SpecificError extends CommerceError {
+    constructor() {
+      super('conflict');
+    }
+  }
+  const failing = {
+    run: async (): Promise<number> => {
+      throw new SpecificError();
+    },
+  };
+  const keep = (e: unknown) => (e instanceof CommerceError ? e : operationError(e));
+  const sink = { record: () => {} };
+  const clock = new SystemClock();
+  for (const [plain, mapped] of [
+    [new RetryingOperation(failing, clock), new RetryingOperation(failing, clock, {}, keep)],
+    [new TracedOperation(failing, sink), new TracedOperation(failing, sink, keep)],
+  ] as const) {
+    await assert.rejects(
+      plain.run(0, signal),
+      (e) => e instanceof CommerceError && !(e instanceof SpecificError) && e.code === 'conflict',
+    );
+    await assert.rejects(mapped.run(0, signal), (e) => e instanceof SpecificError);
+  }
+  const broken = new RetryingOperation(failing, clock, {}, () => {
+    throw new Error('mapper bug');
+  });
+  await assert.rejects(broken.run(0, signal), { code: 'conflict' });
+  assert.throws(() => new TracedOperation(failing, sink, 'x' as never), TypeError);
 });

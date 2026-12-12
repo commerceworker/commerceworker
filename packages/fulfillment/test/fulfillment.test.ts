@@ -103,14 +103,19 @@ test('fulfillment refuses transitions outside the state machine', () => {
   }
 });
 
-test('fulfillment enforces a per-slice quantity limit, 9,999 by default', () => {
+test('fulfillment enforces a per-slice quantity limit, 1,000,000 by default', () => {
   const sized = (quantity: number): Fulfillment => ({
     ...f,
     lines: [{ ...f.lines[0]!, quantity }],
   });
-  assert.equal(decideFulfillment(sized(9999), 'allocate').state, 'allocated');
-  assert.throws(() => decideFulfillment(sized(10_000), 'allocate'), isInvalid);
-  assert.throws(() => decideFulfillment(sized(10_000), 'allocate', 100), isInvalid);
+  // The legacy slice-limit form, which order uses, admits any quantity order can admit.
+  assert.equal(decideFulfillment(sized(1_000_000), 'allocate').state, 'allocated');
+  assert.equal(decideFulfillment(sized(20_000), 'allocate', 100).state, 'allocated');
+  assert.throws(() => decideFulfillment(sized(1_000_001), 'allocate'), isInvalid);
+  assert.throws(
+    () => decideFulfillment(sized(10_001), 'allocate', { maxQuantity: 10_000 }),
+    isInvalid,
+  );
   assert.equal(
     decideFulfillment(sized(10_000), 'allocate', { maxQuantity: 10_000 }).state,
     'allocated',

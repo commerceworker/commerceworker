@@ -75,7 +75,7 @@ function readAttempt(value: unknown, orderId: string): CancellationAttempt {
   return {
     orderId,
     orderVersion: natural(value.orderVersion, 1),
-    failures: natural(value.failures, 1),
+    failures: natural(value.failures),
     state,
     reason: reason as CancellationAttempt['reason'],
   };
@@ -84,7 +84,7 @@ function readAttempt(value: unknown, orderId: string): CancellationAttempt {
 /**
  * Completes order cancellations: confirms the stock release, reverses the payment and marks the
  * order cancelled. `run` pages the tenant's `order_cancellation` queue, backs off orders that cannot
- * finish yet and parks them after `maxFailures` consecutive deferrals.
+ * finish yet and parks them after `maxFailures` consecutive errors; a pending reversal never parks.
  */
 export class OrderCancellationWorker {
   #store: TimedStore;
@@ -218,7 +218,8 @@ export class OrderCancellationWorker {
    * Processes one page of due cancellations, one order at a time. An abort stops the page. Any other
    * failure is reported in `failures` and the page continues. An order that cannot finish yet is
    * deferred with a doubling delay, guarded on its version; after `maxFailures` consecutive
-   * deferrals it is parked: removed from the queue and recorded for reconciliation.
+   * errors it is parked: removed from the queue and recorded for reconciliation. A reversal that
+   * is still pending keeps polling, at most every `retryMaxMs`, and never parks.
    */
   async run(
     input: Context,
@@ -297,10 +298,14 @@ export class OrderCancellationWorker {
     const row = await this.#store.load(ctx, target, s);
     const version = checkedVersion(row, target);
     const prior = row ? readAttempt(row.value, orderId) : null;
-    const failures = natural((prior?.failures ?? 0) + 1);
+    // A reversal that is still pending is normal (bank refunds can take days): keep polling with
+    // a capped delay and never park for it. Only consecutive errors count toward parking.
+    const waiting = reason === 'pending';
+    const failures = waiting ? 0 : natural((prior?.failures ?? 0) + 1);
     // Retrying cannot settle a payment that needs merchant reconciliation: park it at once.
-    const park = failures >= this.#maxFailures || reason === 'reconciliation';
-    const delay = Math.min(this.#maxMs, this.#baseMs * 2 ** Math.min(failures - 1, 30));
+    const park = !waiting && (failures >= this.#maxFailures || reason === 'reconciliation');
+    const step = waiting ? version : failures - 1;
+    const delay = Math.min(this.#maxMs, this.#baseMs * 2 ** Math.min(step, 30));
     const attempt: CancellationAttempt = {
       orderId,
       orderVersion: order.version,
@@ -310,7 +315,7 @@ export class OrderCancellationWorker {
     };
     return runCommand(
       this.#store,
-      { ctx, expected: version, key: id(`defer_${order.version}_${failures}`) },
+      { ctx, expected: version, key: id(`defer_${order.version}_${version}`) },
       target,
       { kind: 'defer', orderVersion: order.version, failures, reason },
       async () => {

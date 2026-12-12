@@ -1,6 +1,7 @@
 import { checkAbort } from './check-abort.ts';
 import { operationError } from './commerce-error.ts';
 import { type Clock, integer, type Operation } from './contracts.ts';
+import { type ErrorMapper, mappedError } from './mapped-error.ts';
 
 /** Bounds for RetryingOperation. Only `transient` failures are retried. */
 export interface RetryPolicy {
@@ -17,9 +18,21 @@ export class RetryingOperation<I, O> implements Operation<I, O> {
   #attempts: number;
   #baseMs: number;
   #maxMs: number;
-  constructor(inner: Operation<I, O>, clock: Clock, policy: RetryPolicy | number = {}) {
+  #mapError: ErrorMapper;
+  /**
+   * `mapError` rebuilds failures from the inner operation; the default keeps only the diagnostic
+   * code. Pass one for a trusted domain operation whose error subclasses callers rely on.
+   */
+  constructor(
+    inner: Operation<I, O>,
+    clock: Clock,
+    policy: RetryPolicy | number = {},
+    mapError: ErrorMapper = operationError,
+  ) {
     if (typeof inner?.run !== 'function' || typeof clock?.sleep !== 'function')
       throw new TypeError('Invalid dependency');
+    if (typeof mapError !== 'function') throw new TypeError('Invalid error mapper');
+    this.#mapError = mapError;
     const p = typeof policy === 'number' ? { attempts: policy } : policy;
     if (p === null || typeof p !== 'object') throw new TypeError('Invalid retry policy');
     this.#inner = inner;
@@ -37,7 +50,7 @@ export class RetryingOperation<I, O> implements Operation<I, O> {
         return value;
       } catch (e) {
         checkAbort(signal);
-        const safe = operationError(e);
+        const safe = mappedError(this.#mapError, e);
         if (safe.retry !== 'retry' || n >= this.#attempts) throw safe;
         try {
           await this.#clock.sleep(Math.min(this.#maxMs, this.#baseMs * 2 ** (n - 1)), signal);

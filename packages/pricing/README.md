@@ -24,7 +24,7 @@ MemoryPriceBook and testPricingProvider are available from `/testing`. The table
 
 The engine checks every tax bucket against its stated rate before issuing a quote, using apportionTax from `@commerceworker/tax`. A provider amount may differ from the stated rate applied to its basis by at most `taxTolerance` minor units: per line for line-rounded buckets, per bucket for invoice-rounded ones. `taxTolerance` defaults to 1 and accepts 0 to 100. A response outside the tolerance is refused with `CommerceError('invalid')`.
 
-Malformed requests are refused with `CommerceError('invalid')`. Provider failures that are not a CommerceError are reported as `internal`. The engine selects the shipping offer whose ID equals the request's `service`, and passes the request tenant to resolveVariants so variants from another tenant are refused. Limit options have ceilings: `maxLines` 10000, `maxRules` 1000, `maxOffers` 1000, `maxComponents` 64 and `ttlMs` 31 days. Out-of-range options throw `RangeError`. Closing the engine aborts its work. Injected providers and the clock remain caller-owned.
+Malformed requests are refused with `CommerceError('invalid')`. Provider failures that are not a CommerceError are reported as `internal`. The engine selects the shipping offer whose ID equals the request's `service` and ignores any other offers the provider returns for that service, and passes the request tenant to resolveVariants so variants from another tenant are refused. Limit options have ceilings: `maxLines` 10000, `maxRules` 1000, `maxOffers` 1000, `maxComponents` 64 and `ttlMs` 31 days. Out-of-range options throw `RangeError`. Closing the engine aborts its work. Injected providers and the clock remain caller-owned.
 
 ### Performance baseline
 

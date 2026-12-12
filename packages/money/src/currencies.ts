@@ -1,7 +1,7 @@
 export const currencyRevision: string = '2026-09-17';
 /**
  * Sales currencies from SIX List One with numeric minor units. Fund, settlement and accounting
- * codes are excluded: BOV, CHE, CHW, CLF, COU, MXV, USN, UYI, UYW and XAD.
+ * codes are listed separately in `fundExponents`.
  */
 export const exponents: Readonly<Record<string, number>> = {
   AED: 2,
@@ -159,4 +159,20 @@ export const exponents: Readonly<Record<string, number>> = {
   ZAR: 2,
   ZMW: 2,
   ZWG: 2,
+};
+/**
+ * Fund, settlement and accounting codes from SIX List One. New quotes refuse them; they stay
+ * readable so amounts stored before they were excluded can still be decoded, refunded and closed.
+ */
+export const fundExponents: Readonly<Record<string, number>> = {
+  BOV: 2,
+  CHE: 2,
+  CHW: 2,
+  CLF: 4,
+  COU: 2,
+  MXV: 2,
+  USN: 2,
+  UYI: 0,
+  UYW: 4,
+  XAD: 2,
 };

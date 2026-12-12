@@ -7,7 +7,7 @@ import {
   natural,
   requireValid,
 } from '@commerceworker/util';
-import { exponents } from './currencies.ts';
+import { exponents, fundExponents } from './currencies.ts';
 import { CurrencyMismatchError } from './currency-mismatch-error.ts';
 
 export { currencyRevision } from './currencies.ts';
@@ -65,13 +65,24 @@ function read(value: Money): { currency: unknown; minor: unknown } {
   requireValid(value !== null && typeof value === 'object');
   return { currency: value.currency, minor: value.minor };
 }
+/** Any known currency, including fund codes, so stored amounts stay readable. */
 export function currency(code: string): Currency {
+  if (
+    typeof code !== 'string' ||
+    !(Object.hasOwn(exponents, code) || Object.hasOwn(fundExponents, code))
+  )
+    throw new CommerceError('currency');
+  return code as Currency;
+}
+/** A sales currency for new business: fund, settlement and accounting codes are refused. */
+export function saleCurrency(code: string): Currency {
   if (typeof code !== 'string' || !Object.hasOwn(exponents, code))
     throw new CommerceError('currency');
   return code as Currency;
 }
 export function minorDigits(code: Currency): number {
-  return exponents[currency(code)]!;
+  const known = currency(code);
+  return (Object.hasOwn(exponents, known) ? exponents[known] : fundExponents[known])!;
 }
 export function money(minor: bigint, code: Currency, limits?: MoneyLimits): Money {
   return { currency: currency(code), minor: bound(minor, digitsOf(limits)) };

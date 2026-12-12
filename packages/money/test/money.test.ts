@@ -12,6 +12,7 @@ import {
   nonnegative,
   parseMoney,
   roundRatio,
+  saleCurrency,
 } from '@commerceworker/money';
 import { CommerceError } from '@commerceworker/util';
 
@@ -178,7 +179,7 @@ test('addition and wire decoding use the currency and minor units they checked',
 const invalid = { code: 'invalid' };
 const capacity = { code: 'capacity' };
 
-test('the currency table is pinned and admits only sales currencies', () => {
+test('saleCurrency admits only sales codes; currency still reads stored fund codes', () => {
   assert.equal(currencyRevision, '2026-09-17');
   const admitted = [];
   for (let a = 65; a <= 90; a++)
@@ -186,17 +187,23 @@ test('the currency table is pinned and admits only sales currencies', () => {
       for (let c = 65; c <= 90; c++) {
         const code = String.fromCharCode(a, b, c);
         try {
-          currency(code);
+          saleCurrency(code);
           admitted.push(code);
         } catch (error) {
           assert.ok(error instanceof CommerceError && error.code === 'currency');
         }
       }
   assert.equal(admitted.length, 155);
-  for (const code of ['BOV', 'CHE', 'CHW', 'CLF', 'COU', 'MXV', 'USN', 'UYI', 'UYW', 'XAD'])
-    assert.throws(() => currency(code), { code: 'currency' });
-  for (const code of ['USD', 'CHF', 'CLP', 'MXN', 'UYU', 'BOB', 'COP'])
+  const funds = ['BOV', 'CHE', 'CHW', 'CLF', 'COU', 'MXV', 'USN', 'UYI', 'UYW', 'XAD'];
+  for (const code of funds) {
+    assert.throws(() => saleCurrency(code), { code: 'currency' });
     assert.equal(currency(code), code);
+  }
+  assert.equal(minorDigits(currency('CLF')), 4);
+  assert.equal(minorDigits(currency('UYI')), 0);
+  for (const code of ['USD', 'CHF', 'CLP', 'MXN', 'UYU', 'BOB', 'COP'])
+    assert.equal(saleCurrency(code), code);
+  assert.throws(() => currency('ZZZ'), { code: 'currency' });
 });
 
 test('decimal input rejects signs, whitespace, bare fractions and non-ASCII digits', () => {
@@ -221,7 +228,9 @@ test('wire decoding accepts exactly currency and minor', () => {
     [],
   ])
     assert.throws(() => decodeMoney(wire as never), invalid);
-  assert.throws(() => decodeMoney({ currency: 'CLF', minor: '1' }), { code: 'currency' });
+  // An amount stored in a fund code before it was excluded still decodes.
+  assert.deepEqual(decodeMoney({ currency: 'CLF', minor: '1' }), money(1n, currency('CLF')));
+  assert.throws(() => decodeMoney({ currency: 'ZZZ', minor: '1' }), { code: 'currency' });
   assert.throws(() => decodeMoney({ currency: 'USD', minor: 7 } as never), invalid);
 });
 

@@ -43,7 +43,7 @@ test('the worker completes a cancellation whose authorization can be voided', as
   assert.deepEqual(await due(h), []);
 });
 
-test('an unreversed payment backs off the due entry and parks it after the failure limit', async () => {
+test('a slow refund keeps polling with a capped delay and never parks', async () => {
   const h = await cancelling(true);
   await using worker = new OrderCancellationWorker({
     ...h.deps,
@@ -58,7 +58,7 @@ test('an unreversed payment backs off the due entry and parks it after the failu
   assert.deepEqual(await worker.attempt(ctx, 'order', s), {
     orderId: 'order',
     orderVersion: 2,
-    failures: 1,
+    failures: 0,
     state: 'waiting',
     reason: 'pending',
   });
@@ -66,20 +66,21 @@ test('an unreversed payment backs off the due entry and parks it after the failu
   assert.deepEqual(await due(h), []);
   h.clock.advance(1);
   assert.deepEqual(await due(h), ['order']);
-  page = await worker.run(ctx, null, 10, s);
-  assert.deepEqual(page.deferred, ['order']);
-  h.clock.advance(1499);
-  assert.deepEqual(await due(h), []);
-  h.clock.advance(1);
-  page = await worker.run(ctx, null, 10, s);
-  assert.deepEqual(page.parked, ['order']);
-  assert.equal((await worker.attempt(ctx, 'order', s))?.state, 'parked');
-  h.clock.advance(1000000);
-  assert.deepEqual(await due(h), []);
+  // Well past maxFailures polls: the delay caps at retryMaxMs and the order is never parked.
+  for (let poll = 0; poll < 10; poll++) {
+    page = await worker.run(ctx, null, 10, s);
+    assert.deepEqual(page.deferred, ['order']);
+    assert.deepEqual(page.parked, []);
+    h.clock.advance(1499);
+    assert.deepEqual(await due(h), []);
+    h.clock.advance(1);
+    assert.deepEqual(await due(h), ['order']);
+  }
+  assert.equal((await worker.attempt(ctx, 'order', s))?.state, 'waiting');
   assert.equal((await h.orders.load(ctx, 'order', s))?.state, 'cancelling');
   const events = (await h.store.read(ctx, null, 200, s)).items.map((e) => e.type);
-  assert.equal(events.filter((t) => t === 'order.cancellation_deferred').length, 2);
-  assert.equal(events.filter((t) => t === 'order.cancellation_parked').length, 1);
+  assert.equal(events.filter((t) => t === 'order.cancellation_deferred').length, 11);
+  assert.equal(events.filter((t) => t === 'order.cancellation_parked').length, 0);
 });
 
 test('the worker reports failures per item and keeps paging', async () => {

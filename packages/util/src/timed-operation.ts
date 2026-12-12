@@ -2,6 +2,7 @@ import { CapacityError } from './capacity-error.ts';
 import { checkAbort } from './check-abort.ts';
 import { CommerceError, operationError } from './commerce-error.ts';
 import { type Clock, integer, type Operation } from './contracts.ts';
+import { type ErrorMapper, mappedError } from './mapped-error.ts';
 export class TimedOperation<I, O> implements Operation<I, O> {
   #inner: Operation<I, O>;
   #clock: Clock;
@@ -9,13 +10,13 @@ export class TimedOperation<I, O> implements Operation<I, O> {
   #active = 0;
   #lifetime = new AbortController();
   #limit: number;
-  #mapError: (error: unknown) => CommerceError;
+  #mapError: ErrorMapper;
   constructor(
     inner: Operation<I, O>,
     clock: Clock,
     ms = 5000,
     maxActive = 16,
-    mapError: (error: unknown) => CommerceError = operationError,
+    mapError: ErrorMapper = operationError,
   ) {
     if (typeof inner?.run !== 'function' || typeof clock?.sleep !== 'function')
       throw new TypeError('Invalid dependency');
@@ -78,14 +79,7 @@ export class TimedOperation<I, O> implements Operation<I, O> {
       throw new CommerceError('timeout');
     } catch (error) {
       checkAbort(signal);
-      let mapped: CommerceError;
-      try {
-        mapped = this.#mapError(error);
-        if (!(mapped instanceof CommerceError)) mapped = operationError(error);
-      } catch {
-        mapped = operationError(error);
-      }
-      throw mapped;
+      throw mappedError(this.#mapError, error);
     } finally {
       controller.abort();
     }

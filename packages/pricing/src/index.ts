@@ -1,4 +1,4 @@
-import { type Currency, currency, type Money, money, nonnegative } from '@commerceworker/money';
+import { type Currency, type Money, money, nonnegative, saleCurrency } from '@commerceworker/money';
 import type { DiscountAllocation, PromotionRule } from '@commerceworker/promotion';
 import type { ShippingOffer } from '@commerceworker/shipping';
 import type { TaxRate } from '@commerceworker/tax';
@@ -119,7 +119,7 @@ export function validatePriceRequest(
   record(input);
   const { ctx, currency: code, priceList, at, lines } = input;
   context(ctx);
-  currency(code);
+  saleCurrency(code);
   identifier(priceList);
   natural(at, 0);
   const index = uniqueIndex(

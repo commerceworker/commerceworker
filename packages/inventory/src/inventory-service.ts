@@ -537,7 +537,6 @@ export class InventoryService {
         } catch (error) {
           checkAbort(active);
           const { code } = safeDiagnostic(error);
-          if (code === 'aborted') throw error;
           failures.push({ id: reservationId, code });
           try {
             await deferDue(
@@ -559,10 +558,9 @@ export class InventoryService {
               },
               active,
             );
-          } catch (deferral) {
+          } catch {
             // The failure is already reported; a lost deferral is retried on the next sweep.
             checkAbort(active);
-            if (safeDiagnostic(deferral).code === 'aborted') throw deferral;
           }
         }
       }

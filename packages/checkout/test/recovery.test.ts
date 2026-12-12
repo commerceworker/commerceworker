@@ -142,7 +142,7 @@ test('a backoff is fenced by the checkout revision it was recorded against', asy
   assert.deepEqual(await f.due(), ['a']);
 });
 
-test('recovery rethrows cancellation instead of recording a failure', async (t) => {
+test('recovery rethrows its own cancellation and records an adapter cancellation', async (t) => {
   const controller = new AbortController();
   const f = await setup(async () => {
     controller.abort();
@@ -158,8 +158,12 @@ test('recovery rethrows cancellation instead of recording a failure', async (t) 
   });
   t.after(() => inner.store.close());
   await inner.revise('a', 0);
-  await assert.rejects(inner.recovery.recover(ctx, null, 10, s), { code: 'aborted' });
-  assert.equal(await inner.recovery.status(ctx, 'a', s), null);
+  // An adapter's own cancellation, with the sweep's signal still live, is one item's failure: it
+  // is recorded and backed off instead of rejecting the page and blocking every later sweep.
+  const page = await inner.recovery.recover(ctx, null, 10, s);
+  assert.deepEqual(page.failures, [{ id: 'a', code: 'aborted', retry: 'never' }]);
+  assert.equal((await inner.recovery.status(ctx, 'a', s))?.code, 'aborted');
+  assert.deepEqual(await inner.due(), []);
   await assert.rejects(inner.recovery.recover(ctx, null, 1, AbortSignal.abort()), {
     code: 'aborted',
   });

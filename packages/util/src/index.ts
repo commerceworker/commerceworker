@@ -4,6 +4,7 @@ export { CapacityError } from './capacity-error.ts';
 export { checkAbort } from './check-abort.ts';
 export * from './commerce-error.ts';
 export * from './contracts.ts';
+export type { ErrorMapper } from './mapped-error.ts';
 export * from './retrying-operation.ts';
 export * from './system-clock.ts';
 export * from './timed-operation.ts';

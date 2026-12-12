@@ -11,6 +11,7 @@ import {
   type QuoteRequest,
   quoteRequestDigest,
   totalQuote,
+  validatePriceRequest,
 } from '@commerceworker/pricing';
 import { MemoryPriceBook } from '@commerceworker/pricing/testing';
 import { MemoryShippingTable } from '@commerceworker/shipping/testing';
@@ -405,4 +406,18 @@ test('one tax component can charge different rates on disjoint lines', async () 
     if (overlap) await assert.rejects(pending, { code: 'invalid' });
     else assert.equal((await pending).totals.additionalTax.minor, 50n);
   }
+});
+
+test('a price request in a fund, settlement or accounting currency is refused', () => {
+  const request = {
+    ctx: { tenant: 'shop', correlation: 'c' },
+    priceList: 'retail',
+    at: 0,
+    lines: [{ id: 'a', variantId: 'v', quantity: 1 }],
+  };
+  validatePriceRequest({ ...request, currency: 'USD' } as never);
+  for (const code of ['CLF', 'BOV', 'XAD'])
+    assert.throws(() => validatePriceRequest({ ...request, currency: code } as never), {
+      code: 'currency',
+    });
 });
