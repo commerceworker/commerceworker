@@ -1,4 +1,4 @@
-# Working on Commerceworker
+# Working on CommerceWorker
 
 Read [docs/design.md](docs/design.md) before changing public APIs.
 

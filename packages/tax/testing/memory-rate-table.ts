@@ -1,15 +1,9 @@
 import { roundRatio } from '@commerceworker/money';
-import { type Id, id, integer, requireValid } from '@commerceworker/util';
+import { checkAbort, type Id, id, integer, requireValid } from '@commerceworker/util';
 import { type FixtureLimits, FixtureTable } from '@commerceworker/util/testing';
 import { calculateBuckets } from '../src/calculate-buckets.ts';
-import {
-  type TaxLine,
-  type TaxProvider,
-  type TaxQuote,
-  type TaxRate,
-  type TaxRequest,
-  taxLines,
-} from '../src/index.ts';
+import type { TaxLine, TaxProvider, TaxQuote, TaxRate, TaxRequest } from '../src/index.ts';
+import { taxScope } from '../src/tax-scope.ts';
 export interface RatePolicy {
   readonly tenant: Id<'tenant'>;
   readonly zone: string;
@@ -35,42 +29,35 @@ export class MemoryRateTable extends FixtureTable<RatePolicy> implements TaxProv
     super(
       rows,
       (r) => {
-        const key = [id(r.tenant), id(r.zone), id(r.policy)].join('/');
+        // Read each field once, then validate and store the copies.
+        const { tenant, zone, policy, revision, expiresAt, rates } = r;
+        const key = [id(tenant), id(zone), id(policy)].join('/');
         requireValid(!policies.has(key));
         policies.add(key);
-        id(r.revision);
-        integer(r.expiresAt, 0);
-        requireValid(r.rates.length <= maxRates);
+        requireValid(Array.isArray(rates) && rates.length <= maxRates);
         const seen = new Set<string>();
         const counts = new Map<string, number>();
-        const rates = r.rates.map((v) => {
-          const k = [id(v.taxClass), id(v.component), id(v.jurisdiction)].join('/');
+        const copies = Array.from(rates, (v): TaxRate => {
+          const { taxClass, component, jurisdiction, inclusion, bps, method, rounding } = v;
+          const k = [id(taxClass), id(component), id(jurisdiction)].join('/');
           requireValid(!seen.has(k));
           seen.add(k);
-          const count = (counts.get(v.taxClass) ?? 0) + 1;
+          const count = (counts.get(taxClass) ?? 0) + 1;
           requireValid(count <= max);
-          counts.set(v.taxClass, count);
-          integer(v.bps, 0, 10000);
-          roundRatio(0n, 1n, v.rounding);
-          requireValid(v.method === 'line' || v.method === 'invoice');
-          requireValid(v.inclusion === 'included' || v.inclusion === 'additional');
-          return {
-            taxClass: v.taxClass,
-            component: v.component,
-            jurisdiction: v.jurisdiction,
-            inclusion: v.inclusion,
-            bps: v.bps,
-            method: v.method,
-            rounding: v.rounding,
-          };
+          counts.set(taxClass, count);
+          integer(bps, 0, 10000);
+          roundRatio(0n, 1n, rounding);
+          requireValid(method === 'line' || method === 'invoice');
+          requireValid(inclusion === 'included' || inclusion === 'additional');
+          return { taxClass, component, jurisdiction, inclusion, bps, method, rounding };
         });
         return {
-          tenant: r.tenant,
-          zone: r.zone,
-          policy: r.policy,
-          revision: r.revision,
-          expiresAt: r.expiresAt,
-          rates,
+          tenant,
+          zone,
+          policy,
+          revision: id(revision),
+          expiresAt: integer(expiresAt, 0),
+          rates: copies,
         };
       },
       options,
@@ -79,14 +66,16 @@ export class MemoryRateTable extends FixtureTable<RatePolicy> implements TaxProv
     this.#components = max;
   }
   async quote(input: TaxRequest, signal: AbortSignal): Promise<TaxQuote> {
-    const policies = this.rows(input.ctx.tenant, signal);
-    const lines = taxLines(input, this.#maxLines);
+    checkAbort(signal);
+    const scope = taxScope(input, this.#maxLines);
+    const policies = this.rows(scope.tenant, signal);
+    const lines = scope.lines;
     const p = policies.find(
       (row) =>
-        row.tenant === input.ctx.tenant &&
-        row.zone === input.zone &&
-        row.policy === input.policy &&
-        input.at < row.expiresAt,
+        row.tenant === scope.tenant &&
+        row.zone === scope.zone &&
+        row.policy === scope.policy &&
+        scope.at < row.expiresAt,
     );
     requireValid(p);
     const groups = new Map<string, TaxLine[]>();
@@ -102,7 +91,7 @@ export class MemoryRateTable extends FixtureTable<RatePolicy> implements TaxProv
       calculateBuckets(
         g,
         p.rates.filter((r) => r.taxClass === k),
-        input.currency,
+        scope.currency,
         this.#maxLines,
         this.#components,
       ),

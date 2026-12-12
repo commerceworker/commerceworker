@@ -151,3 +151,36 @@ test('a delayed acknowledgement saves progress for the tenant that started the e
     progress.close();
   }
 });
+
+test('receiver and checkpoint report writer-lock contention as transient and succeed on retry', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'dispatch-lock-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const file = join(dir, 'erp.sqlite');
+  const signal = new AbortController().signal;
+  const ctx = { tenant: id<'tenant'>('shop'), correlation: id<'correlation'>('run') };
+  const db = new DatabaseSync(file),
+    blocker = new DatabaseSync(file);
+  t.after(() => {
+    db.close();
+    blocker.close();
+  });
+  const receiver = new SqliteShipmentReceiver(db);
+  const notice = {
+    tenant: ctx.tenant,
+    orderId: 'purchase',
+    fulfillmentId: 'shipment',
+    lines: [{ lineId: '1', location: 'west', quantity: 1 }],
+  };
+  const worker = { forwardPage: async () => 'cursor' };
+  await exportDispatchPage(db, { forwardPage: async () => null }, ctx, signal);
+  blocker.exec('BEGIN IMMEDIATE');
+  await assert.rejects(receiver.recordDispatch(notice, signal), { code: 'transient' });
+  await assert.rejects(exportDispatchPage(db, worker, ctx, signal), { code: 'transient' });
+  blocker.exec('ROLLBACK');
+  await receiver.recordDispatch(notice, signal);
+  await receiver.recordDispatch(notice, signal);
+  assert.equal(await exportDispatchPage(db, worker, ctx, signal), 'cursor');
+  await assert.rejects(receiver.recordDispatch({ ...notice, orderId: 'not valid' }, signal), {
+    code: 'invalid',
+  });
+});

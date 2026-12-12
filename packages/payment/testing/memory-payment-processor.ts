@@ -23,10 +23,15 @@ type AccountEntry = {
   readonly paymentId: string;
   readonly currency: string;
   readonly minor: bigint;
-  state: 'authorized' | 'captured' | 'voided';
+  state: 'authorized' | 'captured' | 'voided' | 'expired';
   refunded: bigint;
 };
-type Entry = { readonly digest: string; outcome: ProcessorOutcome };
+type Entry = { readonly digest: string; readonly at: number; outcome: ProcessorOutcome };
+/**
+ * In-memory processor for tests. Fixture controls (`confirm`, `expire`, `answerLookups`) are not
+ * part of `PaymentProvider`. With `forgetAfterRetention`, a record older than `retentionMs` on the
+ * clock is forgotten, so lookup reports `missing`.
+ */
 export class MemoryPaymentProcessor implements PaymentProvider {
   readonly retentionMs: number;
   #clock: Clock;
@@ -37,6 +42,8 @@ export class MemoryPaymentProcessor implements PaymentProvider {
   #counts = new Map<string, number>();
   #closed = false;
   #mode: 'approve' | 'decline' | 'challenge';
+  #forget: boolean;
+  #answers = new Map<string, 'pending' | 'unknown'>();
   constructor(
     clock: Clock,
     options: {
@@ -44,6 +51,7 @@ export class MemoryPaymentProcessor implements PaymentProvider {
       readonly tenantRecords?: number;
       readonly retentionMs?: number;
       readonly authorization?: 'approve' | 'decline' | 'challenge';
+      readonly forgetAfterRetention?: boolean;
     } = {},
   ) {
     if (typeof clock?.now !== 'function') throw new TypeError('Invalid clock');
@@ -54,6 +62,19 @@ export class MemoryPaymentProcessor implements PaymentProvider {
     this.#mode = options.authorization ?? 'approve';
     if (!['approve', 'decline', 'challenge'].includes(this.#mode))
       throw new TypeError('Invalid authorization fixture');
+    if (![undefined, true, false].includes(options.forgetAfterRetention))
+      throw new TypeError('Invalid retention fixture');
+    this.#forget = options.forgetAfterRetention === true;
+  }
+  #entry(k: string): Entry | undefined {
+    const e = this.#entries.get(k);
+    if (e && this.#forget && natural(this.#clock.now()) >= e.at + this.retentionMs) {
+      this.#entries.delete(k);
+      const tenant = k.slice(0, k.indexOf('/'));
+      this.#counts.set(tenant, (this.#counts.get(tenant) ?? 1) - 1);
+      return undefined;
+    }
+    return e;
   }
   #check(s: AbortSignal): void {
     checkAbort(s);
@@ -65,7 +86,10 @@ export class MemoryPaymentProcessor implements PaymentProvider {
   async lookup(input: AttemptLookup, s: AbortSignal): Promise<ProcessorOutcome> {
     this.#check(s);
     const l = lookupInput(input);
-    const e = this.#entries.get(this.#key(l, l.attemptId));
+    const k = this.#key(l, l.attemptId);
+    const answer = this.#answers.get(k);
+    if (answer) return { ...l, status: answer };
+    const e = this.#entry(k);
     return e ? outcome(e.outcome, l) : { ...l, status: 'missing' };
   }
   async submit(input: ProcessorCommand, s: AbortSignal): Promise<ProcessorOutcome> {
@@ -76,7 +100,7 @@ export class MemoryPaymentProcessor implements PaymentProvider {
     const externalId = await commandDigest([l.tenant, l.account, l.attemptId, l.kind], s);
     this.#check(s);
     const k = this.#key(l, l.attemptId);
-    const old = this.#entries.get(k);
+    const old = this.#entry(k);
     if (old) {
       if (old.digest !== digest) throw new CommerceError('idempotency');
       return structuredClone(old.outcome);
@@ -124,7 +148,7 @@ export class MemoryPaymentProcessor implements PaymentProvider {
         }
       }
     }
-    this.#entries.set(k, { digest, outcome: reply });
+    this.#entries.set(k, { digest, at: natural(this.#clock.now()), outcome: reply });
     this.#counts.set(l.tenant, count + 1);
     return structuredClone(reply);
   }
@@ -132,7 +156,7 @@ export class MemoryPaymentProcessor implements PaymentProvider {
     const l = lookupInput(input);
     const externalId = await commandDigest([l.tenant, l.account, l.attemptId, l.kind], s);
     this.#check(s);
-    const e = this.#entries.get(this.#key(l, l.attemptId));
+    const e = this.#entry(this.#key(l, l.attemptId));
     requireValid(e && e.outcome.status === 'challenge');
     const original = lookupInput(outcome(e.outcome, l));
     if (approved) {
@@ -147,11 +171,32 @@ export class MemoryPaymentProcessor implements PaymentProvider {
       e.outcome = { ...original, status: 'succeeded', externalId };
     } else e.outcome = { ...original, status: 'declined' };
   }
+  /** Fixture: the processor lets an unused authorization lapse. Later capture or void declines. */
+  async expire(input: AttemptLookup, s: AbortSignal): Promise<void> {
+    this.#check(s);
+    const l = lookupInput(input);
+    requireValid(l.kind === 'authorize');
+    const e = this.#entry(this.#key(l, l.attemptId));
+    requireValid(e && e.outcome.status === 'succeeded' && e.outcome.externalId);
+    const f = this.#funds.get(this.#key(l, e.outcome.externalId));
+    requireValid(f && f.state === 'authorized');
+    f.state = 'expired';
+    e.outcome = { ...lookupInput(e.outcome), status: 'expired', externalId: e.outcome.externalId };
+  }
+  /** Fixture: lookups for this attempt answer `pending` or `unknown` until reset with `null`. */
+  answerLookups(input: AttemptLookup, answer: 'pending' | 'unknown' | null): void {
+    const l = lookupInput(input);
+    requireValid(answer === null || answer === 'pending' || answer === 'unknown');
+    const k = this.#key(l, l.attemptId);
+    if (answer === null) this.#answers.delete(k);
+    else this.#answers.set(k, answer);
+  }
   async close(s?: AbortSignal): Promise<void> {
     this.#closed = true;
     this.#entries.clear();
     this.#funds.clear();
     this.#counts.clear();
+    this.#answers.clear();
     if (s) checkAbort(s);
   }
   [Symbol.asyncDispose](): Promise<void> {

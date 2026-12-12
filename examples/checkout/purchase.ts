@@ -56,7 +56,7 @@ export async function acceptPurchase(
     signal,
   );
   requireValid(quoted.quoteDigest);
-  const quote = await checkout.quoted(ctx, quoted.id, signal, quoted.quoteDigest);
+  const quote = await checkout.quoted(ctx, quoted.id, quoted.quoteDigest, signal);
   await checkout.execute(
     c('accept', 2),
     'purchase',
@@ -80,22 +80,26 @@ export async function purchase(
     provider = new MemoryPaymentProcessor(clock);
   const services = checkoutServices(options, store, provider);
   const { cart, inventory, checkout, orders, quotes, payments } = services;
-  await acceptPurchase(services, request, signal);
-  const recovered = await checkout.recover(ctx, null, 50, signal);
-  requireValid(
-    recovered.items.includes('purchase') &&
-      (await checkout.load(ctx, 'purchase', signal))?.state === 'completed' &&
-      (await orders.load(ctx, 'purchase', signal))?.state === 'placed' &&
-      (await cart.load(ctx, 'cart', signal))?.status === 'converted',
-  );
-  await Promise.all([
-    checkout.close(signal),
-    cart.close(signal),
-    orders.close(signal),
-    inventory.close(signal),
-    payments.close(signal),
-    quotes.close(signal),
-    provider.close(signal),
-    store.close(signal),
-  ]);
+  try {
+    await acceptPurchase(services, request, signal);
+    const recovered = await checkout.recover(ctx, null, 50, signal);
+    requireValid(
+      recovered.failures.length === 0 &&
+        recovered.items.includes('purchase') &&
+        (await checkout.load(ctx, 'purchase', signal))?.state === 'completed' &&
+        (await orders.load(ctx, 'purchase', signal))?.state === 'placed' &&
+        (await cart.load(ctx, 'cart', signal))?.status === 'converted',
+    );
+  } finally {
+    // Close services before the store and provider they borrow, even when the purchase fails.
+    await Promise.all([
+      checkout.close(),
+      cart.close(),
+      orders.close(),
+      inventory.close(),
+      payments.close(),
+      quotes.close(),
+    ]);
+    await Promise.all([provider.close(), store.close()]);
+  }
 }

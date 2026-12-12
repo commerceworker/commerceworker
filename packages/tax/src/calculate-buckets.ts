@@ -31,7 +31,9 @@ export function calculateBuckets(
   if (includedBuckets.length > 1) {
     const remaining = new Map(lines.map((line) => [line.id, line.basis.minor]));
     for (const bucket of includedBuckets) {
-      for (const part of apportionTax(bucket, bucket.rounding, maxLines)) {
+      for (const part of apportionTax(bucket, bucket.rounding, maxLines, {
+        includedBps: included,
+      })) {
         const available = remaining.get(part.id)!;
         requireValid(part.amount.minor <= available);
         remaining.set(part.id, available - part.amount.minor);

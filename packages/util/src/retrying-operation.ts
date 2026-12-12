@@ -1,16 +1,32 @@
 import { checkAbort } from './check-abort.ts';
 import { CommerceError } from './commerce-error.ts';
 import { type Clock, integer, type Operation } from './contracts.ts';
+
+/** Bounds for RetryingOperation. Only `transient` failures are retried. */
+export interface RetryPolicy {
+  /** Total attempts including the first, 1 to 10. Default 3. */
+  readonly attempts?: number;
+  /** First backoff in milliseconds, doubled per retry. Default 100. */
+  readonly baseMs?: number;
+  /** Backoff ceiling in milliseconds. Default 1000. */
+  readonly maxMs?: number;
+}
 export class RetryingOperation<I, O> implements Operation<I, O> {
   #inner: Operation<I, O>;
   #clock: Clock;
   #attempts: number;
-  constructor(inner: Operation<I, O>, clock: Clock, attempts = 3) {
+  #baseMs: number;
+  #maxMs: number;
+  constructor(inner: Operation<I, O>, clock: Clock, policy: RetryPolicy | number = {}) {
     if (typeof inner?.run !== 'function' || typeof clock?.sleep !== 'function')
       throw new TypeError('Invalid dependency');
+    const p = typeof policy === 'number' ? { attempts: policy } : policy;
+    if (p === null || typeof p !== 'object') throw new TypeError('Invalid retry policy');
     this.#inner = inner;
     this.#clock = clock;
-    this.#attempts = integer(attempts);
+    this.#attempts = integer(p.attempts ?? 3, 1, 10);
+    this.#maxMs = integer(p.maxMs ?? 1000, 0, 60_000);
+    this.#baseMs = integer(p.baseMs ?? 100, 0, this.#maxMs);
   }
   async run(input: I, signal: AbortSignal): Promise<O> {
     for (let n = 1; ; n++) {
@@ -19,9 +35,9 @@ export class RetryingOperation<I, O> implements Operation<I, O> {
         return await this.#inner.run(input, signal);
       } catch (e) {
         checkAbort(signal);
-        if (!(e instanceof CommerceError)) throw new CommerceError('invalid', { cause: e });
-        if (e.code !== 'transient' || n >= this.#attempts) throw e;
-        await this.#clock.sleep(Math.min(1000, 100 * 2 ** (n - 1)), signal);
+        if (!(e instanceof CommerceError)) throw new CommerceError('internal', { cause: e });
+        if (e.retry !== 'retry' || n >= this.#attempts) throw e;
+        await this.#clock.sleep(Math.min(this.#maxMs, this.#baseMs * 2 ** (n - 1)), signal);
       }
     }
   }

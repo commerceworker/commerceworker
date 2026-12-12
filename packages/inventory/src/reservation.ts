@@ -1,5 +1,19 @@
-import { boundedList, fields, identifier, natural, requireValid } from '@commerceworker/util';
+import {
+  boundedList,
+  CommerceError,
+  fields,
+  identifier,
+  natural,
+  requireValid,
+} from '@commerceworker/util';
 import type { StockRef } from './stock.ts';
+
+/**
+ * Fixed ceilings for decoding stored reservations. Configured limits apply only to new holds and
+ * settlements, so lowering them never makes an existing reservation unreadable.
+ */
+export const reservationReadLimits: Readonly<{ maxSlices: number; maxQuantity: number }> =
+  Object.freeze({ maxSlices: 1000, maxQuantity: 1_000_000 });
 export type HoldLine =
   | Readonly<{ kind: 'digital'; lineId: string; quantity: number }>
   | (StockRef & Readonly<{ kind: 'physical'; lineId: string; quantity: number }>);
@@ -29,11 +43,19 @@ export type Settlement =
   | Readonly<{ id: string; kind: 'release'; checkoutId: string; orderId?: string }>
   | Readonly<{ id: string; kind: 'dispatch'; orderId: string; lines: readonly DispatchSlice[] }>
   | Readonly<{ id: string; kind: 'expire' }>;
-export function holdRequest(r: HoldRequest, maxLines: number, maxQuantity: number): HoldRequest {
-  fields(r, ['id', 'checkoutId', 'lines']);
+export function holdRequest(
+  request: HoldRequest,
+  maxLines: number,
+  maxQuantity: number,
+): HoldRequest {
+  fields(request, ['id', 'checkoutId', 'lines']);
+  const r: Record<string, unknown> = { ...request };
+  requireValid(Array.isArray(r.lines));
   const seen = new Set<string>(),
     skus = new Map<string, string>();
-  const lines = boundedList(r.lines, maxLines).map((l): HoldLine => {
+  const lines = [...boundedList(r.lines as readonly unknown[], maxLines)].map((input): HoldLine => {
+    fields(input, ['lineId', 'kind', 'quantity', 'sku', 'location']);
+    const l: Record<string, unknown> = { ...input };
     const lineId = identifier(l.lineId),
       quantity = natural(l.quantity, 1, maxQuantity);
     if (l.kind === 'digital') {
@@ -55,7 +77,9 @@ export function holdRequest(r: HoldRequest, maxLines: number, maxQuantity: numbe
   requireValid(lines.length > 0);
   return { id: identifier(r.id), checkoutId: identifier(r.checkoutId), lines };
 }
-export function settlement(a: Settlement, maxLines: number, maxQuantity: number): Settlement {
+export function settlement(action: Settlement, maxLines: number, maxQuantity: number): Settlement {
+  fields(action, ['kind', 'id', 'checkoutId', 'orderId', 'lines']);
+  const a: Record<string, unknown> = { ...action };
   const id = identifier(a.id);
   switch (a.kind) {
     case 'allocate':
@@ -80,8 +104,8 @@ export function settlement(a: Settlement, maxLines: number, maxQuantity: number)
     case 'dispatch': {
       fields(a, ['kind', 'id', 'orderId', 'lines']);
       const seen = new Set<string>();
-      boundedList(a.lines, maxLines);
-      const lines = a.lines.map((l) => {
+      requireValid(Array.isArray(a.lines));
+      const lines = [...boundedList(a.lines as readonly unknown[], maxLines)].map((l) => {
         fields(l, ['lineId', 'location', 'quantity']);
         const lineId = identifier(l.lineId),
           location = identifier(l.location),
@@ -93,10 +117,11 @@ export function settlement(a: Settlement, maxLines: number, maxQuantity: number)
       return { id, kind: a.kind, orderId: identifier(a.orderId), lines };
     }
     default:
-      throw new TypeError('Invalid settlement');
+      throw new CommerceError('invalid');
   }
 }
-export function decodeReservation(v: unknown, maxLines = 100, maxQuantity = 9999): Reservation {
+/** Decodes a stored reservation against the fixed read ceilings. */
+export function decodeReservation(v: unknown): Reservation {
   fields(v, ['id', 'tenant', 'checkoutId', 'orderId', 'version', 'expiresAt', 'state', 'slices']);
   const state = v.state;
   requireValid(
@@ -112,9 +137,9 @@ export function decodeReservation(v: unknown, maxLines = 100, maxQuantity = 9999
   requireValid(Array.isArray(v.slices));
   const seen = new Set<string>();
   const skuByLine = new Map<string, string>();
-  const slices = boundedList(v.slices, maxLines).map((s: unknown) => {
+  const slices = boundedList(v.slices, reservationReadLimits.maxSlices).map((s: unknown) => {
     fields(s, ['lineId', 'sku', 'location', 'quantity', 'consumed', 'released']);
-    const quantity = natural(s.quantity, 1, maxQuantity),
+    const quantity = natural(s.quantity, 1, reservationReadLimits.maxQuantity),
       consumed = natural(s.consumed, 0, quantity),
       released = natural(s.released, 0, quantity - consumed);
     const lineId = identifier(s.lineId),
@@ -154,7 +179,7 @@ export function verifyReservationHold(
   maxQuantity = 9999,
 ): Reservation {
   const expected = holdRequest(request, maxLines, maxQuantity);
-  const held = decodeReservation(value, maxLines, maxQuantity);
+  const held = decodeReservation(value);
   requireValid(
     held.tenant === identifier(tenant) &&
       held.id === expected.id &&
@@ -181,7 +206,7 @@ export function decideSettlement(
   maxLines = 100,
   maxQuantity = 9999,
 ): Reservation {
-  const r = decodeReservation(reservation, maxLines, maxQuantity),
+  const r = decodeReservation(reservation),
     a = settlement(action, maxLines, maxQuantity);
   natural(at);
   requireValid(r.id === a.id);

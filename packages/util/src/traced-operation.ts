@@ -18,7 +18,9 @@ export class TracedOperation<I, O> implements Operation<I, O> {
       outcome = 'ok';
       return result;
     } catch (error) {
-      throw error instanceof CommerceError ? error : new CommerceError('invalid', { cause: error });
+      throw error instanceof CommerceError
+        ? error
+        : new CommerceError('internal', { cause: error });
     } finally {
       try {
         Promise.resolve(this.#sink.record({ outcome })).catch(() => {});

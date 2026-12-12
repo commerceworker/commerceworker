@@ -23,6 +23,28 @@ export class TimedOperation<I, O> implements Operation<I, O> {
     if (this.#active >= this.#limit) throw new CapacityError();
     const controller = new AbortController();
     const combined = AbortSignal.any([controller.signal, signal, this.#lifetime.signal]);
+    // Acquire the deadline before the inner call starts. A clock that refuses the wait (full or
+    // closed) then fails the call before any effect, so a refusal never hides a started write.
+    const sleeping = this.#clock.sleep(this.#ms, combined);
+    const deadline = sleeping.then(
+      () => 'elapsed' as const,
+      () => 'failed' as const,
+    );
+    try {
+      // A clock refusal (capacity, closed) is already settled here, so it wins this race.
+      await Promise.race([sleeping, Promise.resolve()]);
+    } catch (error) {
+      controller.abort();
+      checkAbort(signal);
+      if (this.#lifetime.signal.aborted) throw new CommerceError('closed');
+      throw error instanceof CommerceError
+        ? error
+        : new CommerceError('internal', { cause: error });
+    }
+    if (this.#active >= this.#limit) {
+      controller.abort();
+      throw new CapacityError();
+    }
     this.#active++;
     const work = Promise.resolve()
       .then(() => {
@@ -33,15 +55,19 @@ export class TimedOperation<I, O> implements Operation<I, O> {
         this.#active--;
       });
     try {
-      return await Promise.race([
-        work,
-        this.#clock.sleep(this.#ms, combined).then(() => {
-          throw new CommerceError('timeout');
-        }),
+      const winner = await Promise.race([
+        work.then((value) => ({ value })),
+        deadline.then(() => null),
       ]);
+      if (winner) return winner.value;
+      // The deadline ended or failed while the call was in flight: its outcome is unknown.
+      checkAbort(signal);
+      throw new CommerceError('timeout');
     } catch (error) {
       checkAbort(signal);
-      throw error instanceof CommerceError ? error : new CommerceError('invalid', { cause: error });
+      throw error instanceof CommerceError
+        ? error
+        : new CommerceError('internal', { cause: error });
     } finally {
       controller.abort();
     }

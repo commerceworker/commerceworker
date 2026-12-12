@@ -3,6 +3,9 @@ import {
   type CommerceStore,
   checkedCommand,
   checkedVersion,
+  type DueBackoff,
+  type DueFailure,
+  deferDue,
   type EntityKey,
   type Mutation,
   mergeMutations,
@@ -14,6 +17,7 @@ import {
   writeEntity,
 } from '@commerceworker/events';
 import {
+  boundedList,
   CapacityError,
   type Clock,
   type Context,
@@ -25,7 +29,9 @@ import {
   integer,
   natural,
   requireValid,
+  safeDiagnostic,
 } from '@commerceworker/util';
+
 import { InsufficientStockError } from './insufficient-stock-error.ts';
 import { InventoryBusyError } from './inventory-busy-error.ts';
 import {
@@ -35,6 +41,7 @@ import {
   holdRequest,
   type Reservation,
   type ReservationSlice,
+  reservationReadLimits,
   type Settlement,
   settlement,
   verifyReservationHold,
@@ -54,13 +61,51 @@ export interface InventoryLimits {
   readonly storeTimeoutMs?: number;
   readonly timeoutMs?: number;
   readonly maxConcurrent?: number;
+  /** Hold lifetime. Default 15 minutes, at most 30 days. */
   readonly ttlMs?: number;
+  /** Input lines per hold or dispatch. Default 100, at most 250. */
   readonly maxLines?: number;
+  /** Quantity per line. Default 9,999, at most 1,000,000. */
   readonly maxQuantity?: number;
+  /** Distinct stock keys per commit. Default 100, at most 500; maxLines + maxKeys <= 511. */
   readonly maxKeys?: number;
+  /** Held slices per stock key when admitting a hold. Default 500, at most 600. */
   readonly maxLiveSlices?: number;
+  /** Largest expiry page. Default 100, at most 1,000. */
   readonly maxSweep?: number;
+  /** Consecutive failed expiry attempts before a reservation leaves the queue. Default 8. */
+  readonly maxExpiryFailures?: number;
+  /** First retry delay after a failed expiry attempt; doubles per failure. Default 60,000 ms. */
+  readonly expiryBackoffMs?: number;
 }
+/** A page of expired reservation IDs plus the reservations this page could not expire. */
+/** One reservation an expiry sweep could not process. */
+export type ExpiryFailure = DueFailure;
+export interface ReservationExpiryPage extends Page<string> {
+  readonly failures: readonly ExpiryFailure[];
+}
+/*
+ * Ceiling assumptions, matching the in-memory store defaults:
+ * - One atomic unit holds at most 512 facts and 512 guarded records. A hold or settlement writes
+ *   one reservation fact, at most one fact per slice and one write and fact per stock key, so
+ *   maxLines + maxKeys must not exceed 511.
+ * - A snapshot holds at most 128 KiB. A stored slice with 128-byte line, SKU and location IDs
+ *   encodes to about 480 bytes, so 250 slices fit. A stock hold entry with a 128-byte
+ *   reservation ID encodes to about 212 bytes, so 600 held slices per stock key fit.
+ */
+const limitKeys = [
+  'storeTimeoutMs',
+  'timeoutMs',
+  'maxConcurrent',
+  'ttlMs',
+  'maxLines',
+  'maxQuantity',
+  'maxKeys',
+  'maxLiveSlices',
+  'maxSweep',
+  'maxExpiryFailures',
+  'expiryBackoffMs',
+];
 type Group = StockRef & { lines: ReservationSlice[] };
 function groups(slices: readonly ReservationSlice[], maxKeys: number): Group[] {
   const grouped = new Map<string, Group>();
@@ -148,15 +193,20 @@ export class InventoryService {
   #keys: number;
   #live: number;
   #sweep: number;
+  #backoff: DueBackoff;
   constructor(store: CommerceStore, clock: Clock, limits: InventoryLimits = {}) {
     if (
       typeof store?.load !== 'function' ||
       typeof store.receipt !== 'function' ||
       typeof store.commit !== 'function' ||
       typeof store.due !== 'function' ||
-      typeof clock?.now !== 'function'
+      typeof clock?.now !== 'function' ||
+      limits === null ||
+      typeof limits !== 'object'
     )
       throw new TypeError('Invalid inventory dependency');
+    for (const key of Object.keys(limits))
+      if (!limitKeys.includes(key)) throw new RangeError('Unknown inventory limit');
     this.#store = new TimedStore(
       store,
       clock,
@@ -165,12 +215,22 @@ export class InventoryService {
       limits.timeoutMs,
     );
     this.#clock = clock;
-    this.#ttl = integer(limits.ttlMs ?? 900000);
-    this.#lines = integer(limits.maxLines ?? 100);
-    this.#qty = integer(limits.maxQuantity ?? 9999);
-    this.#keys = integer(limits.maxKeys ?? 100);
-    this.#live = integer(limits.maxLiveSlices ?? 1000);
-    this.#sweep = integer(limits.maxSweep ?? 100);
+    this.#ttl = integer(limits.ttlMs ?? 900000, 1, 2_592_000_000);
+    this.#lines = integer(limits.maxLines ?? 100, 1, 250);
+    this.#qty = integer(limits.maxQuantity ?? 9999, 1, reservationReadLimits.maxQuantity);
+    this.#keys = integer(limits.maxKeys ?? 100, 1, 500);
+    if (this.#lines + this.#keys > 511)
+      throw new RangeError('maxLines plus maxKeys exceeds one atomic commit');
+    this.#live = integer(limits.maxLiveSlices ?? 500, 1, 600);
+    this.#sweep = integer(limits.maxSweep ?? 100, 1, 1000);
+    this.#backoff = {
+      maxFailures: integer(limits.maxExpiryFailures ?? 8, 1, 100),
+      backoffMs: integer(limits.expiryBackoffMs ?? 60_000, 1, 86_400_000),
+    };
+  }
+  /** The configured limit on input lines per hold or dispatch (`maxLines`). */
+  get maxLines(): number {
+    return this.#lines;
   }
   async #stock(
     ctx: Context,
@@ -180,7 +240,7 @@ export class InventoryService {
     const key = await stockKey(ref, signal);
     return {
       key,
-      stock: readStock(await this.#store.load(ctx, key, signal), key, ctx, ref, this.#live),
+      stock: readStock(await this.#store.load(ctx, key, signal), key, ctx, ref),
     };
   }
   async level(ctx: Context, ref: StockRef, signal: AbortSignal): Promise<StockLevel | null> {
@@ -206,16 +266,10 @@ export class InventoryService {
         async (s) => {
           const row = await this.#store.load(c.ctx, key, s);
           checkedVersion(row, key, c.expected);
-          return stockAdjustment(
-            c.ctx,
-            key,
-            readStock(row, key, c.ctx, location, this.#live),
-            location,
-            delta,
-          );
+          return stockAdjustment(c.ctx, key, readStock(row, key, c.ctx, location), location, delta);
         },
         (result) => {
-          const stock = decodeStock(result, this.#live);
+          const stock = decodeStock(result);
           requireValid(
             stock.tenant === c.ctx.tenant &&
               stock.sku === location.sku &&
@@ -231,7 +285,7 @@ export class InventoryService {
     }, signal);
   }
   #decode(value: unknown, ctx: Context, key: EntityKey, version: number): Reservation {
-    const r = decodeReservation(value, this.#lines, this.#qty);
+    const r = decodeReservation(value);
     requireValid(r.id === key.id && r.tenant === ctx.tenant && r.version === version);
     return r;
   }
@@ -515,27 +569,64 @@ export class InventoryService {
       }
     }, signal);
   }
+  /**
+   * Expires one page of due holds. A reservation that fails is reported in `failures`, its due
+   * entry moves later, and the page still advances. After `maxExpiryFailures` consecutive failures
+   * it leaves the queue and a parked `reservation_expiry_failure` record remains for
+   * reconciliation. Cancellation stops the page and rejects.
+   */
   async expire(
     input: Context,
     after: string | null,
     limit: number,
     signal: AbortSignal,
-  ): Promise<Page<string>> {
+  ): Promise<ReservationExpiryPage> {
     checkAbort(signal);
     const ctx = context(input);
+    natural(limit, 1, this.#sweep);
     return this.#store.withinDeadline(async (active) => {
-      const page = await this.#store.due(
-        ctx,
-        { queue: 'hold_expiry', after, limit: natural(limit, 1, this.#sweep) },
-        active,
-      );
-      requireValid(page.items.length <= limit);
+      const page = await this.#store.due(ctx, { queue: 'hold_expiry', after, limit }, active);
+      checkAbort(active);
       const items: string[] = [];
-      for (const key of page.items) {
-        requireValid(key.kind === 'reservation');
-        if (await this.expireOne(ctx, key.id, active)) items.push(key.id);
+      const failures: DueFailure[] = [];
+      for (const key of boundedList(page.items, limit)) {
+        requireValid(key?.kind === 'reservation');
+        const reservationId = identifier(key.id);
+        try {
+          if (await this.expireOne(ctx, reservationId, active)) items.push(reservationId);
+        } catch (error) {
+          checkAbort(active);
+          const { code } = safeDiagnostic(error);
+          if (code === 'aborted') throw error;
+          failures.push({ id: reservationId, code });
+          try {
+            await deferDue(
+              this.#store,
+              ctx,
+              reservationKey(reservationId),
+              'hold_expiry',
+              code,
+              natural(this.#clock.now()),
+              this.#backoff,
+              (value) => {
+                const state = (value as { state?: unknown } | null)?.state;
+                return (
+                  state === 'allocated' ||
+                  state === 'released' ||
+                  state === 'consumed' ||
+                  state === 'expired'
+                );
+              },
+              active,
+            );
+          } catch (deferral) {
+            // The failure is already reported; a lost deferral is retried on the next sweep.
+            checkAbort(active);
+            if (safeDiagnostic(deferral).code === 'aborted') throw deferral;
+          }
+        }
       }
-      return { items, next: page.next };
+      return { items, failures, next: page.next };
     }, signal);
   }
   close(signal?: AbortSignal): Promise<void> {

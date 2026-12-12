@@ -10,6 +10,7 @@ import { CartService } from '@commerceworker/cart';
 import type { ChangeSet } from '@commerceworker/events';
 import { testCommerceStore, testEventReader } from '@commerceworker/events/testing';
 import { type Context, id } from '@commerceworker/util';
+import { ManualClock } from '@commerceworker/util/testing';
 import { SqliteCommerceStore } from '../sqlite-store.ts';
 
 const ctx: Context = { tenant: id('shop'), correlation: id('run') },
@@ -32,10 +33,30 @@ function change(name: string, expected = 0): ChangeSet {
   };
 }
 test('two independently opened connections satisfy store and event-reader contracts', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'commerce-store-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  let opened = 0;
+  await testCommerceStore(async (_signal, limits) => {
+    const file = join(dir, `case-${++opened}.sqlite`);
+    const clock = new ManualClock(Date.UTC(2026, 0, 1));
+    const first = new SqliteCommerceStore(file, limits, clock);
+    const second = new SqliteCommerceStore(file, limits, clock);
+    return {
+      first,
+      second,
+      reader: second,
+      now: () => clock.now(),
+      advance: (ms) => clock.advance(ms),
+      close: async (signal) => {
+        await first.close(signal);
+        await second.close(signal);
+      },
+    };
+  }, s);
   const file = await database(t);
   await using first = new SqliteCommerceStore(file);
-  await using second = new SqliteCommerceStore(file);
-  await testCommerceStore(async () => ({ first, second, reader: second }), s);
+  await first.commit(ctx, change('A'), s);
+  await first.commit(ctx, change('B'), s);
   await testEventReader(first, ctx, s);
 });
 test('another process commits and exits before returning its receipt; replay recovers it', async (t) => {
@@ -187,8 +208,12 @@ test('a reopened cart expiry worker retries an interrupted page from its last co
   await using worker = new CartService(reopened);
   assert.equal((await worker.load(ctx, 'b', s))?.status, 'expired');
   assert.equal((await worker.load(ctx, 'c', s))?.status, 'open');
-  assert.deepEqual(await worker.expire(ctx, cursor, 2, s), { items: ['c', 'd'], next: null });
-  assert.deepEqual(await worker.expire(ctx, null, 2, s), { items: [], next: null });
+  assert.deepEqual(await worker.expire(ctx, cursor, 2, s), {
+    items: ['c', 'd'],
+    failures: [],
+    next: null,
+  });
+  assert.deepEqual(await worker.expire(ctx, null, 2, s), { items: [], failures: [], next: null });
   const audit = await reopened.read(ctx, null, 20, s);
   assert.deepEqual(
     audit.items.filter((event) => event.type === 'cart.expire').map((event) => event.key.id),
@@ -223,4 +248,60 @@ test('event reader rejects impossible checkpoints and resumes from the last comm
     next.items.map((e) => e.sequence),
     [2],
   );
+});
+
+test('corrupted snapshot, receipt and event rows are rejected as invalid instead of returned', async (t) => {
+  const file = await database(t);
+  await using store = new SqliteCommerceStore(file);
+  const a = change('A');
+  const receipt = await store.commit(ctx, a, s);
+  const raw = new DatabaseSync(file);
+  t.after(() => raw.close());
+  const original = {
+    snapshot: raw.prepare('SELECT snapshot FROM commerce_entities').get()?.snapshot,
+    receipt: raw.prepare('SELECT receipt FROM commerce_receipts').get()?.receipt,
+    event: raw.prepare('SELECT event FROM commerce_events').get()?.event,
+  };
+  assert.equal(typeof original.snapshot, 'string');
+  const snapshot = JSON.parse(String(original.snapshot));
+  for (const corrupt of [
+    '{',
+    '[]',
+    JSON.stringify({ ...snapshot, key: { kind: 'stock', id: 'B' } }),
+    JSON.stringify({ ...snapshot, version: 2 }),
+    JSON.stringify({ ...snapshot, value: [1] }),
+    JSON.stringify({ ...snapshot, extra: true }),
+  ]) {
+    raw.prepare('UPDATE commerce_entities SET snapshot=?').run(corrupt);
+    await assert.rejects(store.load(ctx, a.operation.target, s), { code: 'invalid' });
+  }
+  raw.prepare('UPDATE commerce_entities SET snapshot=?, version=2').run(String(original.snapshot));
+  await assert.rejects(store.load(ctx, a.operation.target, s), { code: 'invalid' });
+  raw.prepare('UPDATE commerce_entities SET version=1').run();
+  assert.equal((await store.load(ctx, a.operation.target, s))?.version, 1);
+
+  const stored = JSON.parse(String(original.receipt));
+  for (const corrupt of [
+    JSON.stringify({ ...stored, operation: { ...stored.operation, key: 'other' } }),
+    JSON.stringify({ ...stored, digest: 'x' }),
+    JSON.stringify({ ...stored, revisions: [{ key: a.operation.target, expected: 0 }] }),
+    JSON.stringify({ ...stored, eventIds: [1] }),
+  ]) {
+    raw.prepare('UPDATE commerce_receipts SET receipt=?').run(corrupt);
+    await assert.rejects(store.receipt(ctx, a.operation, s), { code: 'invalid' });
+    await assert.rejects(store.commit(ctx, a, s), { code: 'invalid' });
+  }
+  raw.prepare('UPDATE commerce_receipts SET receipt=?').run(String(original.receipt));
+  assert.deepEqual(await store.receipt(ctx, a.operation, s), receipt);
+
+  const event = JSON.parse(String(original.event));
+  for (const corrupt of [
+    JSON.stringify({ ...event, tenant: 'other' }),
+    JSON.stringify({ ...event, sequence: 2 }),
+    JSON.stringify({ ...event, eventId: 'shop:9' }),
+    JSON.stringify({ ...event, payload: null }),
+  ]) {
+    raw.prepare('UPDATE commerce_events SET event=?').run(corrupt);
+    await assert.rejects(store.read(ctx, null, 10, s), { code: 'invalid' });
+  }
 });

@@ -10,26 +10,44 @@ export type ErrorCode =
   | 'idempotency'
   | 'expired'
   | 'closed'
-  | 'currency';
+  | 'currency'
+  | 'internal'
+  | 'reconciliation';
+export type RetryClass = 'never' | 'retry' | 'reload' | 'reconcile';
+/** The only part of a cause that survives: its code and retry class, never its message. */
+export type SafeCause = Readonly<{ code: ErrorCode; retry: RetryClass }>;
 export class CommerceError extends Error {
   readonly code: ErrorCode;
-  readonly retry: 'never' | 'retry' | 'reload' | 'reconcile';
+  readonly retry: RetryClass;
   constructor(code: ErrorCode, options?: ErrorOptions) {
     super(
       safeCode(code),
-      options && 'cause' in options ? { cause: new Error('Commerce operation failed') } : undefined,
+      options && 'cause' in options
+        ? { cause: Object.freeze(safeDiagnostic(options.cause)) }
+        : undefined,
     );
     this.code = safeCode(code);
     this.name = new.target.name;
-    this.retry =
-      this.code === 'transient'
-        ? 'retry'
-        : this.code === 'conflict'
-          ? 'reload'
-          : this.code === 'timeout'
-            ? 'reconcile'
-            : 'never';
+    this.retry = retryClass(this.code);
   }
+}
+function retryClass(code: ErrorCode): RetryClass {
+  switch (code) {
+    case 'transient':
+      return 'retry';
+    case 'conflict':
+      return 'reload';
+    case 'timeout':
+    case 'internal':
+    case 'reconciliation':
+      return 'reconcile';
+    default:
+      return 'never';
+  }
+}
+/** True for any code a CommerceError can carry. Use it to decode stored error codes. */
+export function isErrorCode(value: unknown): value is ErrorCode {
+  return value === 'invalid' || safeCode(value) !== 'invalid';
 }
 function safeCode(code: unknown): ErrorCode {
   switch (code) {
@@ -44,11 +62,18 @@ function safeCode(code: unknown): ErrorCode {
     case 'expired':
     case 'closed':
     case 'currency':
+    case 'internal':
+    case 'reconciliation':
       return code;
     default:
       return 'invalid';
   }
 }
-export function safeDiagnostic(error: unknown): Readonly<{ code: ErrorCode }> {
-  return { code: error instanceof CommerceError ? safeCode(error.code) : 'invalid' };
+/**
+ * Reduces any thrown value to an enumerated code and retry class. A value that is not a
+ * CommerceError is `internal`: its outcome is unknown, so callers reconcile rather than give up.
+ */
+export function safeDiagnostic(error: unknown): SafeCause {
+  const code = error instanceof CommerceError ? safeCode(error.code) : 'internal';
+  return { code, retry: retryClass(code) };
 }

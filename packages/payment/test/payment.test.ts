@@ -497,7 +497,11 @@ test('authorization expiry is scoped to the original approval and fenced against
   await service.execute(c('capture', 2), { kind: 'capture', paymentId: 'another' }, s);
   expired = true;
   wrong = true;
-  await assert.rejects(service.reconcile(ctx, a.attemptId, s));
+  assert.deepEqual(await service.reconcile(ctx, a.attemptId, s), a);
+  assert.equal((await service.load(ctx, 'order', s))?.state, 'authorized');
+  const mismatch = await service.observeExpiry(ctx, a.attemptId, s);
+  assert.equal(mismatch.status, 'inconclusive');
+  assert.equal(mismatch.status === 'inconclusive' && mismatch.reason, 'mismatch');
   wrong = false;
   assert.deepEqual(await service.reconcile(ctx, a.attemptId, s), a);
   assert.equal((await service.load(ctx, 'order', s))?.state, 'expired');
@@ -658,3 +662,66 @@ test('capture recovery checks the payment authorization before lookup and again 
   assert.equal(settled.paymentState, 'captured');
   assert.equal(submits, 1);
 });
+
+for (const kind of ['capture', 'void'] as const) {
+  test(`authorization expiry remains retryable across a pending ${kind} and its decline`, async () => {
+    const { clock, store, provider, service } = setup();
+    const approval = await service.execute(c('authorize', 0), auth, s);
+    const expiryLookup = Promise.withResolvers<void>();
+    const releaseLookup = Promise.withResolvers<void>();
+    const submitted = Promise.withResolvers<void>();
+    const decline = Promise.withResolvers<void>();
+    const adapter: PaymentProvider = {
+      retentionMs: provider.retentionMs,
+      lookup: async (input, signal) => {
+        const reply = await provider.lookup(input, signal);
+        if (input.kind !== 'authorize') return reply;
+        expiryLookup.resolve();
+        await releaseLookup.promise;
+        return { ...reply, status: 'expired' };
+      },
+      submit: async (input, signal) => {
+        assert.equal(input.kind, kind);
+        submitted.resolve();
+        await decline.promise;
+        const reply = await provider.lookup(input, signal);
+        return { ...reply, status: 'declined' };
+      },
+    };
+    await using worker = new PaymentService(store, adapter, clock);
+    const expiry = worker.observeExpiry(ctx, approval.attemptId, s);
+    await expiryLookup.promise;
+    const operation = worker.execute(
+      c(kind, approval.paymentVersion),
+      { kind, paymentId: 'order' },
+      s,
+    );
+    await submitted.promise;
+    try {
+      releaseLookup.resolve();
+      assert.deepEqual(await expiry, {
+        status: 'inconclusive',
+        reason: 'busy',
+        payment: await worker.load(ctx, 'order', s),
+      });
+      const busy = await worker.observeExpiry(ctx, approval.attemptId, s);
+      assert.equal(busy.status === 'inconclusive' && busy.reason, 'busy');
+      // Checkout resume must not be blocked: reconcile returns the recorded approval.
+      assert.deepEqual(await worker.reconcile(ctx, approval.attemptId, s), approval);
+    } finally {
+      decline.resolve();
+      await operation;
+    }
+    assert.equal((await worker.load(ctx, 'order', s))?.state, 'authorized');
+    await using restarted = new PaymentService(store, adapter, clock);
+    assert.equal((await restarted.observeExpiry(ctx, approval.attemptId, s)).status, 'expired');
+    assert.equal((await restarted.observeExpiry(ctx, approval.attemptId, s)).status, 'expired');
+    assert.deepEqual(await restarted.reconcile(ctx, approval.attemptId, s), approval);
+    assert.equal((await restarted.load(ctx, 'order', s))?.state, 'expired');
+    const audit = await store.read(ctx, null, 50, s);
+    assert.equal(
+      audit.items.filter((event) => event.type === 'payment.authorization_expired').length,
+      1,
+    );
+  });
+}

@@ -12,7 +12,7 @@ test('reopening a bank contract and replaying its signature preserves the bookin
   t.after(() => rm(dir, { recursive: true, force: true }));
   const path = join(dir, 'contracts.sqlite');
   const terms = { contract: 'bank1', revision: 'signed_v1', annualUsd: '120000' };
-  const ctx = { tenant: id<'tenant'>('rampart'), correlation: id<'correlation'>('review') };
+  const ctx = { tenant: id<'tenant'>('acme'), correlation: id<'correlation'>('review') };
   const signal = new AbortController().signal;
   {
     await using first = new SqliteCommerceStore(path);

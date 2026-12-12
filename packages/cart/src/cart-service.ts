@@ -3,6 +3,9 @@ import {
   type CommerceStore,
   checkedCommand,
   checkedVersion,
+  type DueBackoff,
+  type DueFailure,
+  deferDue,
   type Page,
   runCommand,
   TimedStore,
@@ -12,21 +15,21 @@ import {
   boundedList,
   type Clock,
   type Context,
+  checkAbort,
   context,
   id,
   identifier,
   integer,
+  natural,
   requireValid,
   SystemClock,
+  safeDiagnostic,
 } from '@commerceworker/util';
-import {
-  type Cart,
-  type CartCommand,
-  type CartLimits,
-  cartCommand,
-  decodeCart,
-  prepareCart,
-} from './cart.ts';
+import { type Cart, type CartCommand, cartCommand, decodeCart, prepareCart } from './cart.ts';
+import { type CartLimits, checkedCartLimits } from './cart-limits.ts';
+
+/** One cart an expiry sweep could not process. */
+export type ExpiryFailure = DueFailure;
 
 function verifyResult(cart: Cart, action: CartCommand): void {
   switch (action.kind) {
@@ -77,52 +80,71 @@ function verifyResult(cart: Cart, action: CartCommand): void {
   }
 }
 
+/** A page of expired cart IDs plus the carts this page could not expire. */
+export interface CartExpiryPage extends Page<string> {
+  readonly failures: readonly ExpiryFailure[];
+}
+export interface CartServiceOptions extends CartLimits {
+  readonly storeTimeoutMs?: number;
+  readonly timeoutMs?: number;
+  readonly maxConcurrent?: number;
+  /** Largest expiry page. Default 100, at most 1,000. */
+  readonly maxSweep?: number;
+  /** Consecutive failed expiry attempts before a cart leaves the queue. Default 8, at most 100. */
+  readonly maxExpiryFailures?: number;
+  /** First retry delay after a failed expiry attempt; doubles per failure. Default 60,000 ms. */
+  readonly expiryBackoffMs?: number;
+  readonly clock?: Clock;
+}
+const serviceKeys = [
+  'storeTimeoutMs',
+  'timeoutMs',
+  'maxConcurrent',
+  'maxSweep',
+  'maxExpiryFailures',
+  'expiryBackoffMs',
+  'clock',
+];
+
 export class CartService {
   #store: TimedStore;
   #clock: Clock;
-  #limits: CartLimits;
+  #limits: Required<CartLimits>;
   #maxSweep: number;
-  constructor(
-    store: CommerceStore,
-    options: CartLimits & {
-      readonly storeTimeoutMs?: number;
-      readonly timeoutMs?: number;
-      readonly maxConcurrent?: number;
-      readonly maxSweep?: number;
-      readonly clock?: Clock;
-    } = {},
-  ) {
+  #backoff: DueBackoff;
+  constructor(store: CommerceStore, options: CartServiceOptions = {}) {
     if (
       typeof store?.load !== 'function' ||
       typeof store.commit !== 'function' ||
       typeof store.receipt !== 'function' ||
+      typeof store.due !== 'function' ||
+      options === null ||
+      typeof options !== 'object' ||
       (options.clock && typeof options.clock.now !== 'function')
     )
       throw new TypeError('Invalid cart dependency');
-
-    this.#clock = options.clock ?? new SystemClock();
-    this.#store = new TimedStore(
-      store,
-      this.#clock,
-      options.storeTimeoutMs,
-      options.maxConcurrent,
-      options.timeoutMs,
-    );
-    this.#maxSweep = integer(options.maxSweep ?? 100);
-    this.#limits = {
-      maxLines: integer(options.maxLines ?? 100),
-      maxEdits: integer(options.maxEdits ?? 100),
-      maxQuantity: integer(options.maxQuantity ?? 9999),
-      ttlMs: integer(options.ttlMs ?? 86400000),
+    const { storeTimeoutMs, timeoutMs, maxConcurrent, maxSweep, clock, ...rest } = options;
+    const limits: Record<string, unknown> = {};
+    for (const [key, value] of Object.entries(rest))
+      if (!serviceKeys.includes(key)) limits[key] = value;
+    this.#limits = checkedCartLimits(limits);
+    this.#maxSweep = integer(maxSweep ?? 100, 1, 1000);
+    this.#backoff = {
+      maxFailures: integer(options.maxExpiryFailures ?? 8, 1, 100),
+      backoffMs: integer(options.expiryBackoffMs ?? 60_000, 1, 86_400_000),
     };
+    this.#clock = clock ?? new SystemClock();
+    this.#store = new TimedStore(store, this.#clock, storeTimeoutMs, maxConcurrent, timeoutMs);
   }
   async load(input: Context, cartId: string, signal: AbortSignal): Promise<Cart | null> {
+    checkAbort(signal);
     const ctx = context(input),
       key = { kind: 'cart', id: identifier(cartId) };
     const row = await this.#store.load(ctx, key, signal);
+    checkAbort(signal);
     if (!row) return null;
     checkedVersion(row, key);
-    const result = decodeCart(row.value, this.#limits);
+    const result = decodeCart(row.value);
     requireValid(
       result.tenant === ctx.tenant && result.id === key.id && result.version === row.version,
     );
@@ -143,6 +165,7 @@ export class CartService {
     signal: AbortSignal,
     namespace: string,
   ): Promise<Cart> {
+    checkAbort(signal);
     const c = checkedCommand(input),
       key = { kind: 'cart', id: identifier(cartId) },
       a = cartCommand(action, this.#limits);
@@ -164,7 +187,7 @@ export class CartService {
               this.#limits,
             ),
           (result) => {
-            const cart = decodeCart(result, this.#limits);
+            const cart = decodeCart(result);
             requireValid(
               cart.id === key.id && cart.tenant === c.ctx.tenant && cart.version === c.expected + 1,
             );
@@ -177,39 +200,80 @@ export class CartService {
       signal,
     );
   }
+  async #expireOne(ctx: Context, cartId: string, signal: AbortSignal): Promise<boolean> {
+    const cart = await this.load(ctx, cartId, signal);
+    if (cart?.status !== 'open' || this.#clock.now() < cart.expiresAt) return false;
+    try {
+      await this.#apply(
+        { ctx, key: id('expire'), expected: cart.version },
+        cart.id,
+        { kind: 'expire' },
+        signal,
+        'cart_expiry',
+      );
+      return true;
+    } catch (error) {
+      if (
+        error instanceof VersionConflictError &&
+        (await this.load(ctx, cart.id, signal))?.status !== 'open'
+      )
+        return false;
+      throw error;
+    }
+  }
+  /**
+   * Expires one page of due carts. A cart that fails is reported in `failures`, its due entry
+   * moves later, and the page still advances. After `maxExpiryFailures` consecutive failures the
+   * cart leaves the queue and a parked `cart_expiry_failure` record remains for reconciliation.
+   * Cancellation stops the page and rejects.
+   */
   async expire(
     input: Context,
     after: string | null,
     limit: number,
     signal: AbortSignal,
-  ): Promise<Page<string>> {
+  ): Promise<CartExpiryPage> {
+    checkAbort(signal);
     const ctx = context(input);
-    integer(limit, 1, this.#maxSweep);
+    natural(limit, 1, this.#maxSweep);
     return this.#store.withinDeadline(async (active) => {
       const page = await this.#store.due(ctx, { queue: 'cart_expiry', after, limit }, active);
+      checkAbort(active);
       const items: string[] = [];
+      const failures: DueFailure[] = [];
       for (const key of boundedList(page.items, limit)) {
-        requireValid(key.kind === 'cart');
-        const cart = await this.load(ctx, key.id, active);
-        if (cart?.status !== 'open' || this.#clock.now() < cart.expiresAt) continue;
+        requireValid(key?.kind === 'cart');
+        const cartId = identifier(key.id);
         try {
-          await this.#apply(
-            { ctx, key: id('expire'), expected: cart.version },
-            cart.id,
-            { kind: 'expire' },
-            active,
-            'cart_expiry',
-          );
-          items.push(cart.id);
+          if (await this.#expireOne(ctx, cartId, active)) items.push(cartId);
         } catch (error) {
-          if (
-            !(error instanceof VersionConflictError) ||
-            (await this.load(ctx, cart.id, active))?.status === 'open'
-          )
-            throw error;
+          checkAbort(active);
+          const { code } = safeDiagnostic(error);
+          if (code === 'aborted') throw error;
+          failures.push({ id: cartId, code });
+          try {
+            await deferDue(
+              this.#store,
+              ctx,
+              { kind: 'cart', id: cartId },
+              'cart_expiry',
+              code,
+              natural(this.#clock.now()),
+              this.#backoff,
+              (value) => {
+                const status = (value as { status?: unknown } | null)?.status;
+                return status === 'converted' || status === 'expired' || status === 'cancelled';
+              },
+              active,
+            );
+          } catch (deferral) {
+            // The failure is already reported; a lost deferral is retried on the next sweep.
+            checkAbort(active);
+            if (safeDiagnostic(deferral).code === 'aborted') throw deferral;
+          }
         }
       }
-      return { items, next: page.next };
+      return { items, failures, next: page.next };
     }, signal);
   }
   close(signal?: AbortSignal): Promise<void> {

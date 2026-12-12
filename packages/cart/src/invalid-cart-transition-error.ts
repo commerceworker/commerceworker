@@ -1,6 +1,6 @@
 import { CommerceError } from '@commerceworker/util';
 export class InvalidCartTransitionError extends CommerceError {
-  constructor() {
-    super('invalid');
+  constructor(options?: ErrorOptions) {
+    super('invalid', options);
   }
 }

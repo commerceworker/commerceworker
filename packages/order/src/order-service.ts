@@ -3,13 +3,12 @@ import {
   type CommerceStore,
   checkedCommand,
   checkedVersion,
-  commandDigest,
   type JsonObject,
   type Mutation,
   mergeMutations,
   type Prepared,
   runCommand,
-  TimedStore,
+  type TimedStore,
   VersionConflictError,
   writeEntity,
 } from '@commerceworker/events';
@@ -19,53 +18,45 @@ import {
   remainingReservationQuantity,
   verifyPurchaseStock,
 } from '@commerceworker/inventory';
-import { type PaymentService, paymentReversed } from '@commerceworker/payment';
+import type { PaymentService } from '@commerceworker/payment';
 import { type Quote, quoteDigest } from '@commerceworker/pricing';
 import {
   type Clock,
   type Context,
-  context,
+  checkAbort,
   fields,
-  id,
   identifier,
-  integer,
   natural,
   requireValid,
 } from '@commerceworker/util';
+import { type OrderLimits, orderLimits, orderReadCeilings } from './limits.ts';
 import {
   decideOrder,
+  decodeStoredOrder,
   type Order,
   type OrderCommand,
   orderCommand,
-  readOrder,
   verifyShipmentLines,
 } from './order.ts';
-import { type ArchivedQuote, archiveQuote } from './snapshot.ts';
+import { OrderCancellationWorker } from './order-cancellation-worker.ts';
+import { OrderHistory } from './order-history.ts';
+import {
+  verifyCloseFunding,
+  verifyDispatchFunding,
+  verifyPlacementComponents,
+} from './payment-funding.ts';
+import { guard, recordKey as key, knownOptions, type StoreTiming, timedStore } from './records.ts';
+import { type ArchivedQuote, archiveDigest, archiveQuote } from './snapshot.ts';
 
 export type Placement = Readonly<{ checkoutId: string; reservationId: string; quote: Quote }>;
-export interface OrderServiceOptions {
-  readonly store: CommerceStore;
-  readonly inventory: InventoryService;
-  readonly payments: PaymentService;
-  readonly clock: Clock;
-  readonly lines?: number;
-  readonly fulfillments?: number;
-  readonly allocations?: number;
-  readonly snapshotBytes?: number;
-  readonly timeoutMs?: number;
-  readonly storeTimeoutMs?: number;
-  readonly concurrency?: number;
-}
-const key = (kind: string, value: string) => ({ kind, id: identifier(value) });
-function guard(ctx: Context, kind: string, value: string, expected: number): Mutation {
-  return {
-    tenant: ctx.tenant,
-    guards: [{ key: key(kind, value), expected }],
-    writes: [],
-    facts: [],
-    due: [],
-  };
-}
+export type OrderServiceOptions = StoreTiming &
+  Partial<OrderLimits> &
+  Readonly<{
+    store: CommerceStore;
+    inventory: InventoryService;
+    payments: PaymentService;
+    clock: Clock;
+  }>;
 function validateFulfillmentStock(o: Order, r: Reservation, checkAllocations = true): void {
   const stock = new Map(
     r.slices.map((slice) => [
@@ -87,18 +78,37 @@ function validateFulfillmentStock(o: Order, r: Reservation, checkAllocations = t
   }
   requireValid([...stock.values()].every((slice) => slice.consumed === 0));
 }
+/**
+ * Places orders from engine-issued quotes and applies fulfillment commands. Reads go through
+ * `OrderHistory`; cancellation completion goes through `OrderCancellationWorker`.
+ */
 export class OrderService {
   #store: TimedStore;
+  #owned: boolean;
+  #history: OrderHistory;
+  #cancellations: OrderCancellationWorker;
   #inventory: InventoryService;
   #payments: PaymentService;
   #clock: Clock;
-  #lines: number;
-  #shipments: number;
-  #allocations: number;
-  #bytes: number;
+  #limits: OrderLimits;
   constructor(options: OrderServiceOptions) {
-    const { inventory, payments, clock } = options;
+    knownOptions(options, [
+      'store',
+      'inventory',
+      'payments',
+      'clock',
+      'lines',
+      'fulfillments',
+      'allocations',
+      'slices',
+      'snapshotBytes',
+      'timeoutMs',
+      'storeTimeoutMs',
+      'concurrency',
+    ]);
+    const { store, inventory, payments, clock } = options;
     if (
+      typeof store?.load !== 'function' ||
       typeof inventory?.load !== 'function' ||
       typeof inventory.prepareSettlement !== 'function' ||
       typeof payments?.load !== 'function' ||
@@ -108,76 +118,67 @@ export class OrderService {
       typeof clock?.now !== 'function'
     )
       throw new TypeError('Invalid order dependency');
+    this.#limits = orderLimits({
+      lines: options.lines,
+      fulfillments: options.fulfillments,
+      allocations: options.allocations,
+      slices: options.slices,
+      snapshotBytes: options.snapshotBytes,
+    });
     this.#inventory = inventory;
     this.#payments = payments;
     this.#clock = clock;
-    this.#lines = integer(options.lines ?? 100);
-    this.#shipments = integer(options.fulfillments ?? 100);
-    this.#allocations = integer(options.allocations ?? 4096);
-    this.#bytes = integer(options.snapshotBytes ?? 131072);
-    this.#store = new TimedStore(
-      options.store,
+    const timed = timedStore(store, clock, options);
+    this.#store = timed.store;
+    this.#owned = timed.owned;
+    this.#history = new OrderHistory({ store: this.#store, clock });
+    this.#cancellations = new OrderCancellationWorker({
+      store: this.#store,
+      inventory,
+      payments,
       clock,
-      options.storeTimeoutMs,
-      options.concurrency,
-      options.timeoutMs,
-    );
+      slices: this.#limits.slices,
+    });
   }
-  #decode(ctx: Context, orderId: string, version: number, value: unknown): Order {
-    const o = readOrder(value, this.#lines, this.#shipments);
-    requireValid(o.id === orderId && o.tenant === ctx.tenant && o.version === version);
-    return o;
+  load(input: Context, orderId: string, signal: AbortSignal): Promise<Order | null> {
+    return this.#history.load(input, orderId, signal);
   }
-  async load(input: Context, orderId: string, s: AbortSignal): Promise<Order | null> {
-    const ctx = context(input),
-      target = key('order', orderId),
-      row = await this.#store.load(ctx, target, s);
-    checkedVersion(row, target);
-    if (!row) return null;
-    return this.#decode(ctx, orderId, row.version, row.value);
-  }
-  async #hash(q: ArchivedQuote, s: AbortSignal): Promise<string> {
-    return commandDigest(q, s, { bytes: this.#bytes, items: 1 + this.#bytes });
-  }
-  async history(
-    input: Context,
-    orderId: string,
-    signal: AbortSignal,
-  ): Promise<ArchivedQuote | null> {
-    const ctx = context(input);
-    return this.#store.withinDeadline(async (s) => {
-      const order = await this.load(ctx, orderId, s);
-      return order ? this.#archivedQuote(ctx, order, s) : null;
-    }, signal);
+  history(input: Context, orderId: string, signal: AbortSignal): Promise<ArchivedQuote | null> {
+    return this.#history.history(input, orderId, signal);
   }
   #verifyStock(quote: ArchivedQuote, reservation: Reservation): void {
-    verifyPurchaseStock(quote, reservation, this.#lines, Math.max(1, reservation.slices.length));
-  }
-  async #archivedQuote(ctx: Context, order: Order, signal: AbortSignal): Promise<ArchivedQuote> {
-    const target = key('order_quote', order.id);
-    const row = await this.#store.load(ctx, target, signal);
-    checkedVersion(row, target, 1);
-    requireValid(row);
-    const quote = row.value as ArchivedQuote;
-    requireValid(
-      quote.tenant === ctx.tenant && (await this.#hash(quote, signal)) === order.quoteHash,
-    );
-    return quote;
+    verifyPurchaseStock(quote, reservation, orderReadCeilings.lines, this.#limits.slices);
   }
   async #placement(
     input: Placement,
     signal: AbortSignal,
   ): Promise<{ checkoutId: string; reservationId: string; quote: ArchivedQuote }> {
+    checkAbort(signal);
     fields(input, ['checkoutId', 'reservationId', 'quote']);
     const checkoutId = identifier(input.checkoutId),
       reservationId = identifier(input.reservationId),
-      quote = archiveQuote(input.quote, this.#lines, this.#allocations);
+      quote = archiveQuote(input.quote, this.#limits.lines, this.#limits.allocations);
     const { digest, ...payload } = input.quote;
     const wire = JSON.stringify(payload, (_, v: unknown) =>
       typeof v === 'bigint' ? String(v) : v,
     );
-    requireValid((await quoteDigest(wire, signal, this.#bytes * 4)) === digest);
+    // The quote digest is an unkeyed SHA-256 over the quote's own fields. It detects a quote that
+    // changed after the engine issued it, not a forged one: anyone can compute it. Callers of
+    // place() and preparePlacement() must pass a quote they obtained from QuoteEngine.
+    requireValid((await quoteDigest(wire, signal, this.#limits.snapshotBytes * 4)) === digest);
     return { checkoutId, reservationId, quote };
+  }
+  /**
+   * Checks that placement would admit this quote under the configured limits: line and allocation
+   * counts and archived snapshot size. Call it before taking payment, so a quote the order cannot
+   * hold is refused before anything is authorized. Throws `capacity` or `invalid`; does no I/O.
+   */
+  async checkQuote(quote: Quote, signal: AbortSignal): Promise<void> {
+    checkAbort(signal);
+    await this.#hash(archiveQuote(quote, this.#limits.lines, this.#limits.allocations), signal);
+  }
+  #hash(quote: ArchivedQuote, signal: AbortSignal): Promise<string> {
+    return archiveDigest(quote, signal, this.#limits.snapshotBytes);
   }
   async preparePlacement(
     input: Command,
@@ -186,9 +187,9 @@ export class OrderService {
     signal: AbortSignal,
     expectedPaymentVersion?: number,
   ): Promise<Prepared<Order>> {
-    const c = checkedCommand(input),
-      p = await this.#placement(placement, signal);
+    const c = checkedCommand(input);
     identifier(orderId);
+    const p = await this.#placement(placement, signal);
     return this.#store.withinDeadline(
       async (s) =>
         this.#prepare(c, orderId, p, await this.#hash(p.quote, s), s, expectedPaymentVersion),
@@ -213,7 +214,7 @@ export class OrderService {
         { kind: 'place', checkoutId: p.checkoutId, reservationId: p.reservationId, hash },
         (active) => this.#prepare(c, orderId, p, hash, active),
         (v) => {
-          const order = this.#decode(c.ctx, orderId, 1, v);
+          const order = decodeStoredOrder(c.ctx.tenant, target.id, 1, v);
           requireValid(
             c.expected === 0 &&
               order.state === 'placed' &&
@@ -270,6 +271,7 @@ export class OrderService {
           payment.amount.currency === q.currency &&
           payment.amount.minor === q.totals.payable,
       );
+    if (payment) verifyPlacementComponents(payment, q);
     const result: Order = {
       id: orderId,
       tenant: ctx.tenant,
@@ -319,7 +321,7 @@ export class OrderService {
     signal: AbortSignal,
   ): Promise<Order> {
     const c = checkedCommand(input),
-      a = orderCommand(action, this.#lines),
+      a = orderCommand(action, this.#limits.lines),
       target = key('order', orderId);
     return this.#store.withinDeadline(
       (s) =>
@@ -329,17 +331,20 @@ export class OrderService {
           target,
           a,
           async (active) => {
-            const current = await this.load(c.ctx, orderId, active);
+            const current = await this.#history.load(c.ctx, orderId, active);
             requireValid(current);
             checkedVersion(
               { key: target, version: current.version, schemaVersion: 1, value: current },
               target,
               c.expected,
             );
-            const next = decideOrder(current, a, this.#lines, this.#shipments);
+            const next = decideOrder(current, a, this.#limits.lines, this.#limits.fulfillments);
             const parts: Mutation[] = [];
+            const payment =
+              a.kind === 'dispatch' || a.kind === 'close'
+                ? await this.#payments.load(c.ctx, orderId, active)
+                : null;
             if (a.kind === 'dispatch' || a.kind === 'close') {
-              const payment = await this.#payments.load(c.ctx, orderId, active);
               requireValid(
                 next.payable === '0'
                   ? !payment
@@ -347,6 +352,7 @@ export class OrderService {
                       payment.amount.minor === next.payable &&
                       payment.amount.currency === next.currency,
               );
+              if (payment && a.kind === 'close') verifyCloseFunding(payment);
               parts.push(guard(c.ctx, 'payment', orderId, payment?.version ?? 0));
             }
             const physicalWithdrawal =
@@ -361,7 +367,7 @@ export class OrderService {
             ) {
               const r = await this.#inventory.load(c.ctx, next.reservationId, active);
               requireValid(r && r.orderId === orderId && r.checkoutId === next.checkoutId);
-              const quote = await this.#archivedQuote(c.ctx, current, active);
+              const quote = await this.#history.archivedQuote(c.ctx, current, active);
               this.#verifyStock(quote, r);
               if (a.kind === 'cancel') {
                 requireValid(r.slices.every((slice) => slice.consumed === 0));
@@ -389,6 +395,13 @@ export class OrderService {
                 requireValid(r.state === 'allocated' || r.state === 'consumed');
                 validateFulfillmentStock(current, r);
                 const f = next.fulfillments.find((f) => f.id === a.fulfillmentId)!;
+                if (payment)
+                  verifyDispatchFunding(
+                    payment,
+                    quote,
+                    next,
+                    f.lines.map((l) => l.lineId),
+                  );
                 const physical = f.lines.flatMap((l) =>
                   l.location === null ? [] : [{ ...l, location: l.location }],
                 );
@@ -439,7 +452,7 @@ export class OrderService {
             return { change: mergeMutations(c.ctx, parts), result: next };
           },
           (v) => {
-            const order = this.#decode(c.ctx, orderId, c.expected + 1, v);
+            const order = decodeStoredOrder(c.ctx.tenant, target.id, c.expected + 1, v);
             if (a.kind === 'cancel') requireValid(order.state === 'cancelling');
             else if (a.kind === 'close') requireValid(order.state === 'closed');
             else if ('fulfillmentId' in a) {
@@ -475,73 +488,12 @@ export class OrderService {
       signal,
     );
   }
-  async resumeCancellation(input: Context, orderId: string, signal: AbortSignal): Promise<Order> {
-    const ctx = context(input),
-      target = key('order', orderId);
-    return this.#store.withinDeadline(async (s) => {
-      const o = await this.load(ctx, orderId, s);
-      requireValid(o && (o.state === 'cancelling' || o.state === 'cancelled'));
-      if (o.state === 'cancelled') return o;
-      const reservation = await this.#inventory.load(ctx, o.reservationId, s);
-      requireValid(
-        reservation &&
-          reservation.orderId === o.id &&
-          reservation.checkoutId === o.checkoutId &&
-          reservation.state === 'released' &&
-          reservation.slices.every((slice) => slice.released === slice.quantity),
-      );
-      this.#verifyStock(await this.#archivedQuote(ctx, o, s), reservation);
-      let payment = await this.#payments.load(ctx, orderId, s);
-      requireValid(
-        o.payable === '0'
-          ? !payment
-          : payment && payment.amount.minor === o.payable && payment.amount.currency === o.currency,
-      );
-      if (payment && !paymentReversed(payment)) {
-        payment = await this.#payments.reverse(ctx, orderId, s);
-      }
-      if (o.payable === '0') requireValid(!payment);
-      else {
-        requireValid(
-          payment && payment.amount.minor === o.payable && payment.amount.currency === o.currency,
-        );
-        if (!paymentReversed(payment)) return o;
-      }
-      const c: Command = { ctx, expected: o.version, key: id('complete_cancel') };
-      return runCommand(
-        this.#store,
-        c,
-        target,
-        { kind: 'complete_cancel' },
-        async () => {
-          const next: Order = { ...o, version: natural(o.version + 1), state: 'cancelled' };
-          const change = mergeMutations(ctx, [
-            guard(ctx, 'payment', o.id, payment?.version ?? 0),
-            guard(ctx, 'reservation', reservation.id, reservation.version),
-            {
-              ...writeEntity(ctx, target, o.version, next, 'order.cancelled', {}),
-              due: [{ queue: 'order_cancellation', key: target, dueAt: null }],
-            },
-          ]);
-          return { result: next, change };
-        },
-        (v) => {
-          const result = this.#decode(ctx, orderId, o.version + 1, v);
-          requireValid(
-            result.state === 'cancelled' &&
-              result.checkoutId === o.checkoutId &&
-              result.reservationId === o.reservationId &&
-              result.quoteHash === o.quoteHash,
-          );
-          return result;
-        },
-        s,
-        'order_cancellation',
-      );
-    }, signal);
+  /** Advances one cancelling order. Delegates to `OrderCancellationWorker.resume`. */
+  resumeCancellation(input: Context, orderId: string, signal: AbortSignal): Promise<Order> {
+    return this.#cancellations.resume(input, orderId, signal);
   }
   async close(s?: AbortSignal): Promise<void> {
-    await this.#store.close(s);
+    if (this.#owned) await this.#store.close(s);
   }
   [Symbol.asyncDispose](): Promise<void> {
     return this.close();

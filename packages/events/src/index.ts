@@ -88,6 +88,8 @@ export interface EventReader {
 }
 
 export * from './command.ts';
+export { type DueBackoff, type DueFailure, deferDue } from './defer-due.ts';
 export { IdempotencyConflictError } from './idempotency-conflict-error.ts';
+export { TimedEventReader } from './timed-event-reader.ts';
 export { TimedStore } from './timed-store.ts';
 export { VersionConflictError } from './version-conflict-error.ts';

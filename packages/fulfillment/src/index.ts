@@ -1,4 +1,11 @@
-import { boundedList, fields, identifier, natural, requireValid } from '@commerceworker/util';
+import {
+  boundedList,
+  fields,
+  identifier,
+  integer,
+  natural,
+  requireValid,
+} from '@commerceworker/util';
 export type FulfillmentLine = Readonly<{
   lineId: string;
   location: string | null;
@@ -11,6 +18,21 @@ export type Fulfillment = Readonly<{
   lines: readonly FulfillmentLine[];
 }>;
 export type FulfillmentCommand = 'allocate' | 'dispatch' | 'deliver' | 'cancel';
+/** Bounds for decideFulfillment. Defaults: 100 slices and quantity 9,999 per slice. */
+export interface FulfillmentLimits {
+  readonly maxLines?: number;
+  readonly maxQuantity?: number;
+}
+function fulfillmentLimits(limits: number | FulfillmentLimits): Required<FulfillmentLimits> {
+  if (typeof limits === 'number') return { maxLines: integer(limits), maxQuantity: 9999 };
+  if (limits === null || typeof limits !== 'object') throw new TypeError('Invalid limits');
+  for (const key of Object.keys(limits))
+    if (key !== 'maxLines' && key !== 'maxQuantity') throw new RangeError('Unknown limit');
+  return {
+    maxLines: integer(limits.maxLines ?? 100),
+    maxQuantity: integer(limits.maxQuantity ?? 9999, 1, 1_000_000),
+  };
+}
 export function fulfillmentLines(
   input: readonly FulfillmentLine[],
   limit = 100,
@@ -50,12 +72,18 @@ export function fulfillment(input: Fulfillment, limit = 100): Fulfillment {
     lines: fulfillmentLines(input.lines, limit),
   };
 }
+/**
+ * Applies a transition. The third argument is either the slice limit (legacy form) or
+ * `FulfillmentLimits`; both enforce a per-slice quantity limit, 9,999 by default.
+ */
 export function decideFulfillment(
   input: Fulfillment,
   command: FulfillmentCommand,
-  limit = 100,
+  limits: number | FulfillmentLimits = 100,
 ): Fulfillment {
-  const f = fulfillment(input, limit);
+  const l = fulfillmentLimits(limits);
+  const f = fulfillment(input, l.maxLines);
+  requireValid(f.lines.every((line) => line.quantity <= l.maxQuantity));
   switch (command) {
     case 'allocate':
       requireValid(f.state === 'pending');

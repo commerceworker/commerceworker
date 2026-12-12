@@ -135,3 +135,214 @@ test('independently rounded included components must fit each line together', as
     await table.close(signal);
   }
 });
+
+import { taxLines } from '@commerceworker/tax';
+import { CommerceError } from '@commerceworker/util';
+
+const usd = currency('USD');
+const additional = {
+  component: 'sales',
+  jurisdiction: 'local',
+  taxClass: 'goods',
+  inclusion: 'additional',
+  bps: 1000,
+  method: 'invoice',
+  rounding: 'halfEven',
+  lines: [{ id: 'a', taxClass: 'goods', basis: money(100n, usd) }],
+  total: money(10n, usd),
+} as const;
+
+test('a bucket whose total does not match its stated rate is rejected', () => {
+  assert.equal(apportionTax(additional, 'halfEven')[0]?.amount.minor, 10n);
+  // Provider rounding may differ by one minor unit; more is an overcharge or undercharge.
+  for (const minor of [9n, 11n])
+    apportionTax({ ...additional, total: money(minor, usd) }, 'halfEven');
+  for (const minor of [8n, 12n, 999999n])
+    assert.throws(() => apportionTax({ ...additional, total: money(minor, usd) }, 'halfEven'), {
+      code: 'invalid',
+    });
+  // A wrong rate or a wrong basis is caught the same way.
+  assert.throws(() => apportionTax({ ...additional, bps: 2000 }, 'halfEven'), { code: 'invalid' });
+  assert.throws(
+    () =>
+      apportionTax(
+        { ...additional, lines: [{ id: 'a', taxClass: 'goods', basis: money(1000n, usd) }] },
+        'halfEven',
+      ),
+    { code: 'invalid' },
+  );
+});
+
+test('the reconciliation tolerance is a limit with a default of one minor unit', () => {
+  const off = { ...additional, total: money(12n, usd) };
+  assert.equal(apportionTax(off, 'halfEven', 101, { tolerance: 2 })[0]?.amount.minor, 12n);
+  assert.throws(
+    () =>
+      apportionTax({ ...additional, total: money(11n, usd) }, 'halfEven', 101, { tolerance: 0 }),
+    {
+      code: 'invalid',
+    },
+  );
+  for (const tolerance of [-1, 101, 1.5])
+    assert.throws(() => apportionTax(additional, 'halfEven', 101, { tolerance }), {
+      code: 'invalid',
+    });
+});
+
+test('a zero rate with a positive total is rejected', () => {
+  const zero = { ...additional, bps: 0, total: money(0n, usd) };
+  assert.equal(apportionTax(zero, 'halfEven')[0]?.amount.minor, 0n);
+  assert.throws(() => apportionTax({ ...zero, total: money(1n, usd) }, 'halfEven'), {
+    code: 'invalid',
+  });
+  const byLine = {
+    ...zero,
+    method: 'line',
+    total: money(1n, usd),
+    amounts: [{ id: 'a', amount: money(1n, usd) }],
+  } as const;
+  assert.throws(() => apportionTax(byLine, 'halfEven'), { code: 'invalid' });
+});
+
+test('line amounts reconcile one line at a time', () => {
+  const lines = ['a', 'b'].map((key) => ({ id: key, taxClass: 'goods', basis: money(100n, usd) }));
+  const byLine = {
+    ...additional,
+    method: 'line',
+    lines,
+    total: money(20n, usd),
+    amounts: [
+      { id: 'a', amount: money(10n, usd) },
+      { id: 'b', amount: money(10n, usd) },
+    ],
+  } as const;
+  assert.equal(apportionTax(byLine, 'halfEven').length, 2);
+  // The total matches, but one line is overcharged and the other undercharged.
+  const shifted = {
+    ...byLine,
+    amounts: [
+      { id: 'a', amount: money(15n, usd) },
+      { id: 'b', amount: money(5n, usd) },
+    ],
+  };
+  assert.throws(() => apportionTax(shifted, 'halfEven'), { code: 'invalid' });
+});
+
+test('included and additional rates apply to the pre-tax base of their class', () => {
+  const included = {
+    ...additional,
+    inclusion: 'included',
+    lines: [{ id: 'a', taxClass: 'goods', basis: money(1100n, usd) }],
+    total: money(100n, usd),
+  } as const;
+  assert.equal(apportionTax(included, 'halfEven')[0]?.amount.minor, 100n);
+  const extra = { ...included, inclusion: 'additional' } as const;
+  assert.equal(apportionTax(extra, 'halfEven', 101, { includedBps: 1000 })[0]?.amount.minor, 100n);
+  // Without the class's included rate, 100 is not 10% of 1100.
+  assert.throws(() => apportionTax(extra, 'halfEven'), { code: 'invalid' });
+  // An included bucket's class total can never be below its own rate.
+  assert.throws(() => apportionTax(included, 'halfEven', 101, { includedBps: 0 }), {
+    code: 'invalid',
+  });
+});
+
+test('malformed buckets and requests are refused with CommerceError, not TypeError', () => {
+  const malformed: unknown[] = [
+    null,
+    { ...additional, component: 7 },
+    { ...additional, bps: 1.5 },
+    { ...additional, bps: 10001 },
+    { ...additional, lines: [null] },
+    { ...additional, lines: [{ id: 'a', taxClass: 'goods', basis: null }] },
+    { ...additional, total: null },
+    { ...additional, amounts: [null] },
+  ];
+  for (const bucket of malformed)
+    assert.throws(
+      () => apportionTax(bucket as typeof additional, 'halfEven'),
+      (e) => e instanceof CommerceError,
+    );
+  const request: TaxRequest = {
+    ctx: { tenant: id('shop'), correlation: id('trace') },
+    currency: usd,
+    zone: 'zone',
+    policy: 'policy',
+    service: null,
+    at: 0,
+    lines: additional.lines,
+  };
+  for (const patch of [{ zone: '' }, { at: -1 }, { service: 3 }, { lines: [null] }, { ctx: null }])
+    assert.throws(
+      () => taxLines({ ...request, ...patch } as TaxRequest),
+      (e) => e instanceof CommerceError && e.code === 'invalid',
+    );
+  assert.throws(() => taxLines(null as unknown as TaxRequest), { code: 'invalid' });
+});
+
+test('taxLines validates and returns the copy it read once', () => {
+  let reads = 0;
+  const line = {
+    taxClass: 'goods',
+    basis: money(5n, usd),
+    get id() {
+      return ++reads === 1 ? 'a' : 'bad id';
+    },
+  };
+  const [copy] = taxLines({
+    ctx: { tenant: id('shop'), correlation: id('trace') },
+    currency: usd,
+    zone: 'zone',
+    policy: 'policy',
+    service: null,
+    at: 0,
+    lines: [line],
+  });
+  assert.equal(copy?.id, 'a');
+  assert.equal(reads, 1);
+});
+
+test('the rate table stores the rate fields it validated', async () => {
+  let reads = 0;
+  const table = new MemoryRateTable([
+    {
+      tenant: id('shop'),
+      zone: 'zone',
+      policy: 'policy',
+      revision: 'r',
+      expiresAt: 10,
+      rates: [
+        {
+          taxClass: 'goods',
+          component: 'sales',
+          jurisdiction: 'local',
+          inclusion: 'additional',
+          method: 'invoice',
+          rounding: 'halfEven',
+          get bps() {
+            return ++reads === 1 ? 1000 : 99999;
+          },
+        },
+      ],
+    },
+  ]);
+  const signal = new AbortController().signal;
+  try {
+    const quote = await table.quote(
+      {
+        ctx: { tenant: id('shop'), correlation: id('trace') },
+        currency: usd,
+        zone: 'zone',
+        policy: 'policy',
+        service: null,
+        at: 0,
+        lines: additional.lines,
+      },
+      signal,
+    );
+    assert.equal(quote.buckets[0]?.bps, 1000);
+    assert.equal(quote.buckets[0]?.total.minor, 10n);
+    assert.equal(reads, 1);
+  } finally {
+    await table.close(signal);
+  }
+});

@@ -6,8 +6,8 @@ import {
   type Context,
   context,
   type Id,
-  id,
-  integer,
+  identifier,
+  natural,
   requireValid,
   uniqueIndex,
 } from '@commerceworker/util';
@@ -107,49 +107,80 @@ export interface Quote {
   readonly freight: FreightLine;
   readonly totals: QuoteTotals;
 }
+function record(value: unknown): asserts value is object {
+  requireValid(value !== null && typeof value === 'object');
+}
+/** Validates a price request. Malformed input throws a CommerceError. */
 export function validatePriceRequest(
   input: PriceRequest,
   maxLines = 100,
   maxQuantity = 9999,
 ): void {
-  context(input.ctx);
-  currency(input.currency);
-  id(input.priceList);
-  integer(input.at, 0);
-  uniqueIndex(input.lines, (l) => l.id, maxLines);
-  requireValid(input.lines.length > 0);
-  for (const l of input.lines) {
-    id(l.variantId);
-    integer(l.quantity, 1, maxQuantity);
+  record(input);
+  const { ctx, currency: code, priceList, at, lines } = input;
+  context(ctx);
+  currency(code);
+  identifier(priceList);
+  natural(at, 0);
+  const index = uniqueIndex(
+    lines,
+    (l) => {
+      record(l);
+      return l.id;
+    },
+    maxLines,
+  );
+  requireValid(index.size > 0);
+  for (const l of index.values()) {
+    identifier(l.variantId);
+    natural(l.quantity, 1, maxQuantity);
   }
 }
+/**
+ * Recomputes quote totals from priced lines and freight, checking that gross equals unit times
+ * quantity, net equals gross minus discount, and included tax fits within its line or freight
+ * charge. Inconsistent input throws CommerceError('invalid'); mixed currencies throw
+ * CurrencyMismatchError.
+ */
 export function totalQuote(
   lines: readonly PricedLine[],
   freight: FreightLine,
   maxLines = 100,
 ): QuoteTotals {
-  uniqueIndex(lines, (l) => l.id, maxLines);
-  const code = freight.charge.currency;
-  const shipping = nonnegative(freight.charge, code).minor;
-  let included = nonnegative(freight.included, code).minor,
-    extra = nonnegative(freight.additional, code).minor,
+  record(freight);
+  const { charge, included: freightIncluded, additional: freightAdditional } = freight;
+  record(charge);
+  const code = charge.currency;
+  const shipping = nonnegative(charge, code).minor;
+  let included = nonnegative(freightIncluded, code).minor,
+    extra = nonnegative(freightAdditional, code).minor,
     gross = 0n,
     discount = 0n;
   requireValid(included <= shipping);
-  for (const l of lines) {
-    const base = nonnegative(l.gross, code).minor,
-      off = nonnegative(l.discount, code).minor,
-      net = nonnegative(l.net, code).minor,
-      inc = nonnegative(l.included, code).minor;
+  const index = uniqueIndex(
+    lines,
+    (l) => {
+      record(l);
+      return l.id;
+    },
+    maxLines,
+  );
+  for (const l of index.values()) {
+    const { gross: lineGross, discount: lineDiscount, net: lineNet, unit, quantity } = l;
+    const { included: lineIncluded, additional: lineAdditional } = l;
+    const base = nonnegative(lineGross, code).minor,
+      off = nonnegative(lineDiscount, code).minor,
+      net = nonnegative(lineNet, code).minor,
+      inc = nonnegative(lineIncluded, code).minor;
     requireValid(
-      base === nonnegative(l.unit, code).minor * BigInt(integer(l.quantity)) &&
+      base === nonnegative(unit, code).minor * BigInt(natural(quantity, 1)) &&
         net === base - off &&
         inc <= net,
     );
     gross += base;
     discount += off;
     included += inc;
-    extra += nonnegative(l.additional, code).minor;
+    extra += nonnegative(lineAdditional, code).minor;
   }
   return {
     merchandise: money(gross, code),

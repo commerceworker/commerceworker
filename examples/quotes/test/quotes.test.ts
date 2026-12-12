@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { currency, money } from '@commerceworker/money';
 import { QuoteEngine } from '@commerceworker/pricing';
+import type { TaxBucket } from '@commerceworker/tax';
 import { id } from '@commerceworker/util';
 import { basket } from '../basket.ts';
 
@@ -364,4 +365,66 @@ test('tax allocation and quote details use the same provider total throughout th
   } finally {
     await engine.close(signal);
   }
+});
+
+test('a tax provider whose amounts do not match its stated rate is refused', async () => {
+  const { options, request } = basket();
+  const cases = {
+    // Claims 10% but charges far more on the same basis.
+    overcharge: (b: TaxBucket) => ({ ...b, total: money(999999n, b.total.currency) }),
+    // Keeps the amount but states a lower rate.
+    wrongRate: (b: TaxBucket) => ({ ...b, bps: 500 }),
+    // States a zero rate while still charging.
+    zeroRate: (b: TaxBucket) => ({ ...b, bps: 0 }),
+    // Line amounts that sum to a consistent total but overcharge one line.
+    shiftedLines: (b: TaxBucket) =>
+      b.amounts
+        ? b
+        : {
+            ...b,
+            method: 'line' as const,
+            amounts: b.lines.map((l, i) => ({
+              id: l.id,
+              amount: money(i === 0 ? b.total.minor : 0n, b.total.currency),
+            })),
+          },
+  };
+  for (const [name, tamper] of Object.entries(cases)) {
+    let calls = 0;
+    await using engine = new QuoteEngine({
+      ...options,
+      tax: {
+        quote: async (...args: Parameters<typeof options.tax.quote>) => {
+          calls++;
+          const quote = await options.tax.quote(...args);
+          return {
+            ...quote,
+            buckets: quote.buckets.map((b) =>
+              b.taxClass === 'goods' && b.inclusion === 'additional' ? tamper(b) : b,
+            ),
+          };
+        },
+      },
+    });
+    await assert.rejects(engine.quote(request, signal), { code: 'invalid' }, name);
+    assert.equal(calls, 1, name);
+  }
+  // Provider rounding that differs by one minor unit is still accepted.
+  await using engine = new QuoteEngine({
+    ...options,
+    tax: {
+      quote: async (...args: Parameters<typeof options.tax.quote>) => {
+        const quote = await options.tax.quote(...args);
+        return {
+          ...quote,
+          buckets: quote.buckets.map((b) =>
+            b.taxClass === 'goods' && b.inclusion === 'additional'
+              ? { ...b, total: money(b.total.minor + 1n, b.total.currency) }
+              : b,
+          ),
+        };
+      },
+    },
+  });
+  assert.equal((await engine.quote(request, signal)).totals.payable.minor, 370n);
 });

@@ -1,5 +1,17 @@
 import { currency, decodeMoney, encodeMoney, type Money, money } from '@commerceworker/money';
 import { boundedList, fields, identifier, natural, requireValid } from '@commerceworker/util';
+// One merchandise or freight charge and up to eight additional taxes per position.
+export const defaultComponentLimit: number = 101 * 9;
+/** Largest configurable component limit. */
+export const componentCeiling: number = 10000;
+/** Fixed ceiling for decoding stored rows, independent of the configured admission limit. */
+export const storedComponentCeiling: number = componentCeiling;
+/** Smallest canonical JSON size of one component, used to check limits are coherent. */
+export const minComponentBytes: number = 64;
+/** Canonical JSON items that one admitted component can contribute to a command digest. */
+export function digestItems(components: number): number {
+  return components * 12 + 100;
+}
 export type Amount = Readonly<{ currency: string; minor: string }>;
 export type Kind = 'authorize' | 'capture' | 'void' | 'refund';
 export type PaymentState =
@@ -270,4 +282,25 @@ export function refundAllocation(
   });
   requireValid(!moves.size);
   return { components, amount: { ...encodeMoney(money(minor, currency(p.amount.currency))) } };
+}
+export type StoredRefund = Refund & Readonly<{ attemptId: string; paymentId: string }>;
+export function decodeRefund(v: unknown, max: number): StoredRefund {
+  fields(v, ['id', 'state', 'attemptId', 'paymentId', 'amount', 'lines']);
+  const state = v.state;
+  requireValid(
+    state === 'requested' ||
+      state === 'pending' ||
+      state === 'succeeded' ||
+      state === 'failed' ||
+      state === 'cancelled',
+  );
+  requireValid(Array.isArray(v.lines));
+  return {
+    id: identifier(v.id),
+    state,
+    attemptId: identifier(v.attemptId),
+    paymentId: identifier(v.paymentId),
+    amount: amount(v.amount),
+    lines: refundLines(v.lines, max),
+  };
 }

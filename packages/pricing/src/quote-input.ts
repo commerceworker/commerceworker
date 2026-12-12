@@ -1,20 +1,29 @@
 import { type Currency, nonnegative, roundRatio } from '@commerceworker/money';
 import type { PromotionRule } from '@commerceworker/promotion';
-import { boundedList, context, fields, id, integer, requireValid } from '@commerceworker/util';
+import {
+  boundedList,
+  context,
+  fields,
+  identifier,
+  natural,
+  requireValid,
+} from '@commerceworker/util';
 import { type QuoteRequest, validatePriceRequest } from './index.ts';
 
 function copyRule(r: PromotionRule, code: Currency): PromotionRule {
   const allowed = ['kind', 'id', 'priority', 'startsAt', 'endsAt', 'group', 'variantId'];
+  // Check the shape before reading the discriminant. fields() admits only data properties.
+  fields(r, [...allowed, 'amount', 'bps', 'rounding']);
   fields(r, r.kind === 'fixed' ? [...allowed, 'amount'] : [...allowed, 'bps', 'rounding']);
   const { group, variantId } = r;
-  const startsAt = integer(r.startsAt, 0);
+  const startsAt = natural(r.startsAt, 0);
   const common = {
-    id: id(r.id),
-    priority: integer(r.priority, 0),
+    id: identifier(r.id),
+    priority: natural(r.priority, 0),
     startsAt,
-    endsAt: integer(r.endsAt, startsAt + 1),
-    ...(group !== undefined ? { group: id(group) } : {}),
-    ...(variantId !== undefined ? { variantId: id(variantId) } : {}),
+    endsAt: natural(r.endsAt, startsAt + 1),
+    ...(group !== undefined ? { group: identifier(group) } : {}),
+    ...(variantId !== undefined ? { variantId: identifier(variantId) } : {}),
   };
   if (r.kind === 'fixed') {
     const amount = r.amount;
@@ -24,7 +33,7 @@ function copyRule(r: PromotionRule, code: Currency): PromotionRule {
   requireValid(r.kind === 'percentage');
   const rounding = r.rounding;
   roundRatio(0n, 1n, rounding);
-  return { ...common, kind: r.kind, bps: integer(r.bps, 0, 10000), rounding };
+  return { ...common, kind: r.kind, bps: natural(r.bps, 0, 10000), rounding };
 }
 
 export function normalizeRequest(
@@ -49,12 +58,12 @@ export function normalizeRequest(
   fields(input.ctx, ['tenant', 'correlation']);
   const ctx = context(input.ctx),
     code = input.currency,
-    priceList = id(input.priceList);
+    priceList = identifier(input.priceList);
   const lines = boundedList(input.lines, maxLines).map((l) => {
     fields(l, ['id', 'variantId', 'quantity']);
     return {
-      id: id(l.id),
-      variantId: id(l.variantId),
+      id: identifier(l.id),
+      variantId: identifier(l.variantId),
       quantity: l.quantity,
     };
   });
@@ -62,12 +71,12 @@ export function normalizeRequest(
   requireValid(lines.every((l) => l.id !== 'freight'));
   const rules = boundedList(input.rules, maxRules).map((rule) => copyRule(rule, code));
   requireValid(new Set(rules.map((rule) => rule.id)).size === rules.length);
-  const cartId = id(input.cartId),
-    cartVersion = integer(input.cartVersion),
-    rulesRevision = id(input.rulesRevision),
-    zone = id(input.zone),
-    policy = id(input.taxPolicy),
-    service = input.service === null ? null : id(input.service);
+  const cartId = identifier(input.cartId),
+    cartVersion = natural(input.cartVersion, 1),
+    rulesRevision = identifier(input.rulesRevision),
+    zone = identifier(input.zone),
+    policy = identifier(input.taxPolicy),
+    service = input.service === null ? null : identifier(input.service);
   return {
     ctx,
     currency: code,

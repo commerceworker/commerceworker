@@ -2,8 +2,8 @@ import { type Currency, type Money, nonnegative } from '@commerceworker/money';
 import {
   type Context,
   type Id,
-  id,
-  integer,
+  identifier,
+  natural,
   requireValid,
   uniqueIndex,
 } from '@commerceworker/util';
@@ -34,27 +34,44 @@ export interface ShippingOffer {
 export interface ShippingProvider {
   quote(input: ShippingRequest, signal: AbortSignal): Promise<readonly ShippingOffer[]>;
 }
+/** Validates a shipping request. Malformed input throws a CommerceError. */
 export function validateShipment(input: ShippingRequest, maxLines = 100, maxQuantity = 9999): void {
   shipmentScope(input, maxLines, maxQuantity);
 }
+/**
+ * Selects the live offer with the given ID from a provider response of at most `limit` offers.
+ * An offer is live while `at` is before its `expiresAt`. Reads each offer field once and returns
+ * the validated copy. A malformed, duplicate, unknown or expired offer throws
+ * CommerceError('invalid'); a longer response throws CapacityError.
+ */
 export function selectOffer(
   offers: readonly ShippingOffer[],
   offerId: string,
   at: number,
   limit = 16,
 ): ShippingOffer {
-  const selected = uniqueIndex(offers, (o) => o.id, limit).get(id(offerId));
+  const wanted = identifier(offerId);
+  const now = natural(at, 0);
+  const selected = uniqueIndex(
+    offers,
+    (o) => {
+      requireValid(o !== null && typeof o === 'object');
+      return o.id;
+    },
+    limit,
+  ).get(wanted);
   requireValid(selected);
-  const expiresAt = integer(selected.expiresAt, 0);
-  requireValid(integer(at, 0) < expiresAt);
-  const charge = selected.charge;
+  const { tenant, zone, revision, expiresAt: deadline, charge, taxClass } = selected;
+  const expiresAt = natural(deadline, 0);
+  requireValid(now < expiresAt);
+  requireValid(charge !== null && typeof charge === 'object');
   return {
-    id: offerId,
-    tenant: id(selected.tenant),
-    zone: id(selected.zone),
-    revision: id(selected.revision),
+    id: wanted,
+    tenant: identifier(tenant) as Id<'tenant'>,
+    zone: identifier(zone),
+    revision: identifier(revision),
     expiresAt,
     charge: nonnegative(charge, charge.currency),
-    taxClass: id(selected.taxClass),
+    taxClass: identifier(taxClass),
   };
 }

@@ -1,4 +1,4 @@
-import { type Context, context, integer, uniqueIndex } from '@commerceworker/util';
+import { type Context, checkAbort, context, integer, uniqueIndex } from '@commerceworker/util';
 import { type FixtureLimits, FixtureTable } from '@commerceworker/util/testing';
 import { type CatalogReader, type Variant, variant } from '../src/index.ts';
 export class MemoryCatalogReader extends FixtureTable<Variant> implements CatalogReader {
@@ -26,9 +26,12 @@ export class MemoryCatalogReader extends FixtureTable<Variant> implements Catalo
     ids: readonly string[],
     signal: AbortSignal,
   ): Promise<readonly Variant[]> {
-    const rows = this.rows(ctx.tenant, signal);
-    context(ctx);
+    checkAbort(signal);
+    // Validate the request before touching data: bad input is CommerceError('invalid').
+    const { tenant } = context(ctx);
     const wanted = uniqueIndex(ids, (v) => v, this.#batch);
+    await null;
+    const rows = this.rows(tenant, signal);
     return rows.filter((v) => wanted.has(v.id)).map((v) => ({ ...v }));
   }
 }

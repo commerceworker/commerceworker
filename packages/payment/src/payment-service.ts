@@ -2,14 +2,13 @@ import {
   type Command,
   type CommerceStore,
   checkedCommand,
-  checkedVersion,
   commandDigest,
-  type EntityKey,
+  encodeCanonicalJson,
   IdempotencyConflictError,
   type Mutation,
   mergeMutations,
   type Prepared,
-  type Snapshot,
+  runCommand,
   TimedStore,
   VersionConflictError,
   writeEntity,
@@ -19,39 +18,46 @@ import {
   type Context,
   checkAbort,
   context,
-  id,
+  fields,
   identifier,
   integer,
   natural,
   requireValid,
   TimedOperation,
 } from '@commerceworker/util';
-import { type Attempt, decodeAttempt } from './attempt.ts';
+import { type Attempt, decodeResult, paymentAttemptId } from './attempt.ts';
 import {
   type Action,
-  amount,
+  componentCeiling,
   decidePayment,
   decideRefund,
-  decodePayment,
+  defaultComponentLimit,
+  digestItems,
+  minComponentBytes,
   normalize,
   type Payment,
   type PaymentAction,
   type PaymentResult,
   type PrivatePaymentResult,
-  type RefundLine,
   refundAllocation,
-  refundLines,
+  storedComponentCeiling,
 } from './model.ts';
+import { type ExpiryObservation, PaymentExpiryObserver } from './payment-expiry-observer.ts';
+import {
+  key,
+  PaymentRecords,
+  recoveryQueue,
+  refundKey,
+  sameRefundLines,
+} from './payment-records.ts';
+import { PaymentRecoveryPolicy } from './payment-recovery-policy.ts';
+import { PaymentReversal, type ReversalNames } from './payment-reversal.ts';
+import { PaymentSettlement } from './payment-settlement.ts';
 import { lookupInput, outcome, type PaymentProvider, type ProcessorOutcome } from './provider.ts';
+import { ReconciliationRequiredError } from './reconciliation-required-error.ts';
 
-function sameRefundLines(left: readonly RefundLine[], right: readonly RefundLine[]): boolean {
-  return (
-    left.length === right.length &&
-    left.every(
-      (line, i) => line.component === right[i]!.component && line.units === right[i]!.units,
-    )
-  );
-}
+export { paymentAttemptId };
+
 export function paymentReversed(p: Payment): boolean {
   return (
     p.state === 'failed' ||
@@ -62,7 +68,10 @@ export function paymentReversed(p: Payment): boolean {
 }
 
 export interface PaymentLimits {
+  /** Components admitted per payment. Default 909, at most 10000. */
   readonly components?: number;
+  /** Largest stored payment or attempt row admitted, in canonical JSON bytes. Default 128 KiB. */
+  readonly snapshotBytes?: number;
   readonly providerTimeoutMs?: number;
   readonly storeTimeoutMs?: number;
   readonly timeoutMs?: number;
@@ -70,31 +79,59 @@ export interface PaymentLimits {
   readonly retryWindowMs?: number;
   readonly recoveryDelayMs?: number;
 }
-const key = (kind: string, id: string): EntityKey => ({ kind, id: identifier(id) });
-function refundKey(attemptId: string, refundId: string): EntityKey {
-  return key(attemptId.startsWith('reversal_') ? 'reversal_refund' : 'refund', refundId);
+const limitKeys: readonly string[] = [
+  'components',
+  'snapshotBytes',
+  'providerTimeoutMs',
+  'storeTimeoutMs',
+  'timeoutMs',
+  'concurrency',
+  'retryWindowMs',
+  'recoveryDelayMs',
+];
+export interface PaymentOptions {
+  /** Names of the caller's compensation records. Defaults to the order cancellation names. */
+  readonly reversal?: Partial<ReversalNames>;
 }
-export function paymentAttemptId(
-  input: Command,
-  paymentId: string,
-  s: AbortSignal,
-): Promise<string> {
-  const c = checkedCommand(input);
-  return commandDigest([c.ctx.tenant, identifier(paymentId), c.key], s);
+/** A merchant's decision for an attempt that automatic recovery cannot settle. */
+export type ManualResolution =
+  | Readonly<{ outcome: 'succeeded'; externalId: string }>
+  | Readonly<{ outcome: 'failed' }>;
+
+function actionItems(a: Action): number {
+  return digestItems(
+    Math.max(
+      1,
+      a.kind === 'authorize' ? a.components.length : a.kind === 'refund' ? a.lines.length : 1,
+    ),
+  );
 }
+function manualResolution(v: unknown): ManualResolution {
+  fields(v, ['outcome', 'externalId']);
+  if (v.outcome === 'succeeded')
+    return { outcome: 'succeeded', externalId: identifier(v.externalId) };
+  requireValid(v.outcome === 'failed' && v.externalId === undefined);
+  return { outcome: 'failed' };
+}
+
 export class PaymentService {
+  readonly maxComponents: number;
+  readonly retentionMs: number;
   #store: TimedStore;
-  #provider: PaymentProvider;
-  #clock: Clock;
-  #max: number;
-  #window: number;
-  #delay: number;
+  #records: PaymentRecords;
+  #processor: Pick<PaymentProvider, 'lookup' | 'submit'>;
+  #snapshotBytes: number;
+  #policy: PaymentRecoveryPolicy;
+  #reversal: PaymentReversal;
+  #expiry: PaymentExpiryObserver;
+  #settlement: PaymentSettlement;
   #calls: TimedOperation<(s: AbortSignal) => Promise<ProcessorOutcome>, ProcessorOutcome>;
   constructor(
     store: CommerceStore,
     provider: PaymentProvider,
     clock: Clock,
     limits: PaymentLimits = {},
+    options: PaymentOptions = {},
   ) {
     if (
       typeof provider?.lookup !== 'function' ||
@@ -102,15 +139,23 @@ export class PaymentService {
       typeof clock?.now !== 'function'
     )
       throw new TypeError('Invalid payment dependency');
-    this.#provider = provider;
-    this.#clock = clock;
-    this.#max = integer(limits.components ?? 200);
-    this.#delay = integer(limits.recoveryDelayMs ?? 30000);
-    this.#window = integer(
-      limits.retryWindowMs ?? Math.min(86400000, provider.retentionMs),
-      1,
-      integer(provider.retentionMs),
-    );
+    if (limits === null || typeof limits !== 'object')
+      throw new TypeError('Invalid payment limits');
+    for (const name of Object.keys(limits))
+      if (!limitKeys.includes(name)) throw new TypeError('Unknown payment limit');
+    if (options === null || typeof options !== 'object') throw new TypeError('Invalid options');
+    for (const name of Object.keys(options))
+      if (name !== 'reversal') throw new TypeError('Unknown payment option');
+    this.retentionMs = integer(provider.retentionMs);
+    this.maxComponents = integer(limits.components ?? defaultComponentLimit, 1, componentCeiling);
+    this.#snapshotBytes = integer(limits.snapshotBytes ?? 131072, 1024, 16777216);
+    if (this.maxComponents * minComponentBytes + 1024 > this.#snapshotBytes)
+      throw new RangeError('Component limit cannot fit the snapshot limit');
+    this.#policy = new PaymentRecoveryPolicy(clock, {
+      retentionMs: this.retentionMs,
+      windowMs: limits.retryWindowMs ?? Math.min(86400000, this.retentionMs),
+      delayMs: limits.recoveryDelayMs ?? 30000,
+    });
     this.#store = new TimedStore(
       store,
       clock,
@@ -124,40 +169,47 @@ export class PaymentService {
       limits.providerTimeoutMs ?? 5000,
       limits.concurrency ?? 16,
     );
-  }
-  async #load(ctx: Context, k: EntityKey, s: AbortSignal): Promise<Snapshot | null> {
-    const r = await this.#store.load(ctx, k, s);
-    checkedVersion(r, k);
-    return r;
+    this.#records = new PaymentRecords(this.#store);
+    // Every processor call runs under the provider timeout and concurrency limit, on a copy.
+    this.#processor = {
+      lookup: (l, s) => this.#calls.run((sig) => provider.lookup(structuredClone(l), sig), s),
+      submit: (c, s) => this.#calls.run((sig) => provider.submit(structuredClone(c), sig), s),
+    };
+    this.#expiry = new PaymentExpiryObserver(this.#records, this.#processor);
+    this.#settlement = new PaymentSettlement(this.#records, this.#policy);
+    this.#reversal = new PaymentReversal(
+      {
+        attempt: (ctx, attemptId, s) => this.#result(ctx, attemptId, s),
+        reconcile: (ctx, attemptId, account, s) => this.#reconcile(ctx, attemptId, account, s),
+        row: (ctx, k, s) => this.#records.load(ctx, k, s),
+        start: (command, action, attemptId, extra, s) => {
+          const c = checkedCommand(command);
+          // Reversal actions come from a stored payment, so they use the stored-row ceiling.
+          const a = normalize(action, c.ctx.tenant, storedComponentCeiling);
+          return this.#executeAttempt(c, a, attemptId, s, extra);
+        },
+      },
+      options.reversal,
+    );
   }
   async load(input: Context, paymentId: string, signal: AbortSignal): Promise<Payment | null> {
+    checkAbort(signal);
     const ctx = context(input),
-      k = key('payment', paymentId);
-    const r = await this.#load(ctx, k, signal);
-    if (!r) return null;
-    const p = decodePayment(r.value, this.#max);
-    requireValid(p.tenant === ctx.tenant && p.id === k.id && p.version === r.version);
-    return p;
+      id = identifier(paymentId);
+    return this.#store.withinDeadline((s) => this.#records.payment(ctx, id, s), signal);
   }
-  async #attempt(
-    ctx: Context,
-    attemptId: string,
-    s: AbortSignal,
-  ): Promise<{ value: Attempt; version: number } | null> {
-    const row = await this.#load(ctx, key('payment_attempt', attemptId), s);
-    if (!row) return null;
-    const value = decodeAttempt(row.value, this.#max);
-    requireValid(value.lookup.tenant === ctx.tenant && value.lookup.attemptId === attemptId);
-    return { value, version: row.version };
+  async #result(ctx: Context, attemptId: string, s: AbortSignal): Promise<PaymentResult | null> {
+    return (await this.#records.attempt(ctx, attemptId, s))?.value.result ?? null;
   }
   async attempt(
     input: Context,
     attemptId: string,
     signal: AbortSignal,
   ): Promise<PaymentResult | null> {
-    return (
-      (await this.#attempt(context(input), identifier(attemptId), signal))?.value.result ?? null
-    );
+    checkAbort(signal);
+    const ctx = context(input),
+      id = identifier(attemptId);
+    return this.#store.withinDeadline((s) => this.#result(ctx, id, s), signal);
   }
   async execute(
     input: Command,
@@ -166,7 +218,7 @@ export class PaymentService {
   ): Promise<PrivatePaymentResult> {
     checkAbort(signal);
     const c = checkedCommand(input),
-      a = normalize(action, c.ctx.tenant, this.#max);
+      a = normalize(action, c.ctx.tenant, this.maxComponents);
     return this.#store.withinDeadline(
       async (s) => this.#executeAttempt(c, a, await paymentAttemptId(c, a.paymentId, s), s),
       signal,
@@ -177,15 +229,16 @@ export class PaymentService {
     a: Action,
     attemptId: string,
     s: AbortSignal,
+    extra: readonly Mutation[] = [],
   ): Promise<PrivatePaymentResult> {
     const digest = await commandDigest({ expected: c.expected, action: a }, s, {
-      items: this.#max * 12 + 100,
+      items: actionItems(a),
     });
-    let record = await this.#attempt(c.ctx, attemptId, s);
+    let record = await this.#records.attempt(c.ctx, attemptId, s);
     if (!record) {
       try {
-        const prepared = await this.#begin(c, a, attemptId, digest, s);
-        await this.#commit(
+        const prepared = await this.#begin(c, a, attemptId, digest, s, undefined, extra);
+        await this.#records.commit(
           c.ctx,
           key('payment_attempt', attemptId),
           'start',
@@ -194,10 +247,11 @@ export class PaymentService {
           s,
         );
       } catch (error) {
-        record = await this.#attempt(c.ctx, attemptId, s);
+        checkAbort(s);
+        record = await this.#records.attempt(c.ctx, attemptId, s);
         if (!record) throw error;
       }
-      record ??= await this.#attempt(c.ctx, attemptId, s);
+      record ??= await this.#records.attempt(c.ctx, attemptId, s);
     }
     requireValid(record);
     if (record.value.inputDigest !== digest) throw new IdempotencyConflictError();
@@ -216,8 +270,9 @@ export class PaymentService {
     deadline: number,
     signal: AbortSignal,
   ): Promise<Prepared<PaymentResult>> {
+    checkAbort(signal);
     const c = checkedCommand(input),
-      a = normalize(action, c.ctx.tenant, this.#max);
+      a = normalize(action, c.ctx.tenant, this.maxComponents);
     requireValid(c.expected === 0 && a.kind === 'authorize');
     natural(deadline);
     return this.#store.withinDeadline(
@@ -226,9 +281,7 @@ export class PaymentService {
           c,
           a,
           await paymentAttemptId(c, a.paymentId, s),
-          await commandDigest({ expected: c.expected, action: a }, s, {
-            items: this.#max * 12 + 100,
-          }),
+          await commandDigest({ expected: c.expected, action: a }, s, { items: actionItems(a) }),
           s,
           deadline,
         ),
@@ -240,23 +293,27 @@ export class PaymentService {
     attemptId: string,
     signal: AbortSignal,
   ): Promise<Mutation | null> {
+    checkAbort(signal);
     const ctx = context(input),
-      row = await this.#attempt(ctx, identifier(attemptId), signal);
-    requireValid(row && row.value.lookup.kind === 'authorize');
-    if (
-      row.value.stopped ||
-      row.value.result.status === 'succeeded' ||
-      row.value.result.status === 'failed'
-    )
-      return null;
-    return writeEntity(
-      ctx,
-      key('payment_attempt', attemptId),
-      row.version,
-      { ...row.value, stopped: true, vaultId: null },
-      'attempt.submission_stopped',
-      {},
-    );
+      id = identifier(attemptId);
+    return this.#store.withinDeadline(async (s) => {
+      const row = await this.#records.attempt(ctx, id, s);
+      requireValid(row && row.value.lookup.kind === 'authorize');
+      if (
+        row.value.stopped ||
+        row.value.result.status === 'succeeded' ||
+        row.value.result.status === 'failed'
+      )
+        return null;
+      return writeEntity(
+        ctx,
+        key('payment_attempt', id),
+        row.version,
+        { ...row.value, stopped: true, vaultId: null },
+        'attempt.submission_stopped',
+        {},
+      );
+    }, signal);
   }
   async #begin(
     c: Command,
@@ -265,9 +322,10 @@ export class PaymentService {
     digest: string,
     s: AbortSignal,
     deadline?: number,
+    extra: readonly Mutation[] = [],
   ): Promise<Prepared<PaymentResult>> {
     const ctx = c.ctx;
-    const previous = await this.load(ctx, a.paymentId, s);
+    const previous = await this.#records.payment(ctx, a.paymentId, s);
     if ((previous?.version ?? 0) !== c.expected) throw new VersionConflictError();
     const version = natural(c.expected + 1);
     let p: Payment;
@@ -329,16 +387,8 @@ export class PaymentService {
           { paymentId: p.id, attemptId, amount },
         ),
       );
-      if (attemptId.startsWith('reversal_')) {
-        const workKey = key('order_refund_work', p.id);
-        const work = await this.#load(ctx, workKey, s);
-        parts.push(
-          writeEntity(ctx, workKey, work?.version ?? 0, { attemptId }, 'order.refund_scheduled', {
-            attemptId,
-          }),
-        );
-      }
     }
+    parts.push(...extra);
     const lookup = lookupInput({
       tenant: ctx.tenant,
       account: p.account,
@@ -358,18 +408,20 @@ export class PaymentService {
       amount,
       refundId,
     };
-    const now = natural(this.#clock.now());
+    const now = this.#policy.now();
     const attempt: Attempt = {
       lookup,
       inputDigest: digest,
-      submitBefore: Math.min(natural(now + this.#window), deadline ?? Number.MAX_SAFE_INTEGER),
-      ...(deadline === undefined
-        ? {}
-        : { missingUntil: natural(now + this.#provider.retentionMs) }),
+      submitBefore: this.#policy.submitBefore(now, deadline),
+      ...(deadline === undefined ? {} : { missingUntil: this.#policy.missingUntil(now) }),
       vaultId: a.kind === 'authorize' ? a.vaultId : null,
       lines,
       result,
     };
+    // Admit only rows the store can hold, whatever the length of the component IDs.
+    const rowLimits = { bytes: this.#snapshotBytes, items: digestItems(componentCeiling) };
+    encodeCanonicalJson(p, rowLimits);
+    encodeCanonicalJson(attempt, rowLimits);
     const target = key('payment_attempt', attemptId);
     parts.push(
       writeEntity(ctx, key('payment', p.id), c.expected, p, 'payment.operation_started', {
@@ -382,7 +434,7 @@ export class PaymentService {
           paymentId: p.id,
           kind: a.kind,
         }),
-        due: [{ queue: 'payment_recovery', key: target, dueAt: now }],
+        due: [{ queue: recoveryQueue, key: target, dueAt: now }],
       },
     );
     const change = mergeMutations(ctx, parts);
@@ -391,113 +443,63 @@ export class PaymentService {
       result,
     };
   }
-  async #commit(
-    ctx: Context,
-    target: EntityKey,
-    step: string,
-    digest: string,
-    parts: readonly Mutation[],
-    s: AbortSignal,
-  ): Promise<void> {
-    const { tenant, ...batch } = mergeMutations(ctx, parts);
-    requireValid(tenant === ctx.tenant);
-    await this.#store.commit(
-      ctx,
-      {
-        ...batch,
-        digest,
-        operation: { namespace: 'payment_step', target, key: identifier(step) as Command['key'] },
-        result: { attemptId: target.id },
-      },
-      s,
-    );
-  }
+  /**
+   * Advances an attempt from processor evidence and returns its recorded result. For an approved
+   * authorization it also tries to observe expiry: only a confirmed expiry bound to the original
+   * approval changes state. Any other lookup answer, a provider failure or a concurrent capture or
+   * void leaves state unchanged and returns the recorded result; it never throws for those.
+   */
   async reconcile(
     input: Context,
     attemptId: string,
     signal: AbortSignal,
     expectedAccount?: string,
   ): Promise<PrivatePaymentResult> {
-    const ctx = Object.freeze(context(input));
-    identifier(attemptId);
+    checkAbort(signal);
+    const ctx = Object.freeze(context(input)),
+      id = identifier(attemptId),
+      account = expectedAccount === undefined ? undefined : identifier(expectedAccount);
+    return this.#store.withinDeadline((s) => this.#reconcile(ctx, id, account, s), signal);
+  }
+  async #reconcile(
+    ctx: Context,
+    attemptId: string,
+    account: string | undefined,
+    s: AbortSignal,
+  ): Promise<PrivatePaymentResult> {
+    const r = await this.#records.attempt(ctx, attemptId, s);
+    requireValid(r && (account === undefined || r.value.lookup.account === account));
+    if (r.value.lookup.kind === 'authorize' && r.value.result.status === 'succeeded') {
+      await this.#expiry.observe(ctx, r.value, s);
+      return r.value.result;
+    }
+    return this.#drive(ctx, r.value, r.version, s);
+  }
+  /**
+   * Looks up an approved authorization and records a confirmed expiry. Returns what the processor
+   * said, so a notification worker can retry an inconclusive answer or escalate a contradiction.
+   * Throws `invalid` unless the attempt is a succeeded authorization of the expected account.
+   */
+  async observeExpiry(
+    input: Context,
+    attemptId: string,
+    signal: AbortSignal,
+    expectedAccount?: string,
+  ): Promise<ExpiryObservation> {
+    checkAbort(signal);
+    const ctx = Object.freeze(context(input)),
+      id = identifier(attemptId),
+      account = expectedAccount === undefined ? undefined : identifier(expectedAccount);
     return this.#store.withinDeadline(async (s) => {
-      const r = await this.#attempt(ctx, attemptId, s);
+      const r = await this.#records.attempt(ctx, id, s);
       requireValid(
         r &&
-          (expectedAccount === undefined || r.value.lookup.account === identifier(expectedAccount)),
+          (account === undefined || r.value.lookup.account === account) &&
+          r.value.lookup.kind === 'authorize' &&
+          r.value.result.status === 'succeeded',
       );
-      if (r.value.lookup.kind === 'authorize' && r.value.result.status === 'succeeded') {
-        await this.#observeExpiry(ctx, r.value.lookup, s);
-        return r.value.result;
-      }
-      return this.#drive(ctx, r.value, r.version, s);
+      return this.#expiry.observe(ctx, r.value, s);
     }, signal);
-  }
-  async #observeExpiry(
-    ctx: Context,
-    lookup: ReturnType<typeof lookupInput>,
-    s: AbortSignal,
-  ): Promise<void> {
-    const p = await this.load(ctx, lookup.paymentId, s);
-    if (p?.state !== 'authorized') return;
-    const reply = outcome(
-      await this.#calls
-        .run((sig) => this.#provider.lookup(structuredClone(lookup), sig), s)
-        .catch(() => {
-          checkAbort(s);
-          return { ...lookup, status: 'unknown' as const };
-        }),
-      lookup,
-    );
-    if (reply.status !== 'expired') return;
-    requireValid(reply.externalId === p.authorization);
-    const target = key('payment', p.id);
-    const transition = writeEntity(
-      ctx,
-      target,
-      p.version,
-      { ...p, state: decidePayment(p.state, 'expired'), version: natural(p.version + 1) },
-      'payment.authorization_expired',
-      { attemptId: lookup.attemptId },
-    );
-    try {
-      await this.#commit(
-        ctx,
-        key('payment_attempt', lookup.attemptId),
-        'expire',
-        await commandDigest([lookup.attemptId, p.authorization], s),
-        [transition],
-        s,
-      );
-    } catch (error) {
-      if (
-        !(error instanceof VersionConflictError) ||
-        (await this.load(ctx, p.id, s))?.state === 'authorized'
-      )
-        throw error;
-    }
-  }
-  async #paymentForAttempt(
-    ctx: Context,
-    lookup: Attempt['lookup'],
-    s: AbortSignal,
-  ): Promise<Payment> {
-    const payment = await this.load(ctx, lookup.paymentId, s);
-    requireValid(
-      payment &&
-        payment.account === lookup.account &&
-        payment.amount.currency === lookup.amount.currency,
-    );
-    if (lookup.kind === 'refund') {
-      requireValid(
-        payment.capture === lookup.parent &&
-          BigInt(lookup.amount.minor) <= BigInt(payment.amount.minor),
-      );
-    } else {
-      requireValid(payment.amount.minor === lookup.amount.minor);
-      if (lookup.kind !== 'authorize') requireValid(payment.authorization === lookup.parent);
-    }
-    return payment;
   }
   async #drive(
     ctx: Context,
@@ -507,48 +509,32 @@ export class PaymentService {
   ): Promise<PrivatePaymentResult> {
     if (a.result.status === 'failed' || a.result.status === 'succeeded') return a.result;
     const original = a.lookup;
-    await this.#paymentForAttempt(ctx, original, s);
+    await this.#records.paymentForAttempt(ctx, original, s);
     let reply: ProcessorOutcome;
     let declinedFromAbsence = false;
+    let park = false;
     if (original.kind === 'refund' && original.amount.minor === '0')
       reply = { ...original, status: 'succeeded' };
     else
       try {
-        const lookupStarted = natural(this.#clock.now());
-        reply = outcome(
-          await this.#calls.run((sig) => this.#provider.lookup(structuredClone(original), sig), s),
-          original,
-        );
-        if (
-          reply.status === 'missing' &&
-          a.result.status === 'pending' &&
-          lookupStarted >= a.submitBefore &&
-          this.#clock.now() < (a.missingUntil ?? 0)
-        ) {
+        const startedAt = this.#policy.now();
+        reply = outcome(await this.#processor.lookup(original, s), original);
+        const decision =
+          reply.status === 'missing'
+            ? this.#policy.absence(a, startedAt, this.#policy.now())
+            : null;
+        if (decision === 'declined') {
           declinedFromAbsence = true;
           reply = { ...original, status: 'declined' };
-        }
-        if (
-          !a.stopped &&
-          reply.status === 'missing' &&
-          this.#clock.now() < a.submitBefore &&
-          a.result.status === 'pending'
-        ) {
-          const latest = await this.#attempt(ctx, original.attemptId, s);
+        } else if (decision === 'park') park = true;
+        else if (decision === 'submit') {
+          const latest = await this.#records.attempt(ctx, original.attemptId, s);
           requireValid(latest);
           if (latest.version !== version) return latest.value.result;
-          if (this.#clock.now() < a.submitBefore)
+          if (this.#policy.now() < a.submitBefore)
             reply = outcome(
-              await this.#calls.run(
-                (sig) =>
-                  this.#provider.submit(
-                    {
-                      ...structuredClone(original),
-                      vaultId: a.vaultId,
-                      submitBefore: a.submitBefore,
-                    },
-                    sig,
-                  ),
+              await this.#processor.submit(
+                { ...original, vaultId: a.vaultId, submitBefore: a.submitBefore },
                 s,
               ),
               original,
@@ -558,11 +544,14 @@ export class PaymentService {
         checkAbort(s);
         reply = { ...original, status: 'unknown' };
       }
+    if (park) return this.#settlement.park(ctx, a, version, 'absence', s);
     for (let retry = 0; ; retry++) {
       try {
-        return await this.#finish(ctx, a, version, reply, s);
+        return await this.#settlement.finish(ctx, a, version, reply, s);
       } catch (error) {
-        const latest = await this.#attempt(ctx, a.lookup.attemptId, s);
+        if (error instanceof ReconciliationRequiredError) throw error;
+        checkAbort(s);
+        const latest = await this.#records.attempt(ctx, a.lookup.attemptId, s);
         if (latest && latest.version !== version) {
           const status = latest.value.result.status;
           const terminalReply =
@@ -584,197 +573,99 @@ export class PaymentService {
       }
     }
   }
-  async #finish(
-    ctx: Context,
-    a: Attempt,
-    version: number,
-    reply: ProcessorOutcome,
-    s: AbortSignal,
-  ): Promise<PrivatePaymentResult> {
-    const l = a.lookup,
-      target = key('payment_attempt', l.attemptId);
-    const terminal =
-      reply.status === 'succeeded' || reply.status === 'declined' || reply.status === 'expired';
-    const status = terminal
-      ? reply.status === 'succeeded'
-        ? 'succeeded'
-        : 'failed'
-      : reply.status === 'challenge'
-        ? 'requires_action'
-        : a.result.status;
-    // Compare the attempt version even when another refund has advanced the payment version.
-    const p = await this.#paymentForAttempt(ctx, l, s);
-    const parts: Mutation[] = [];
-    let next = p;
-    if (terminal || status !== a.result.status) {
-      if (l.kind === 'refund') {
-        requireValid(p.state === 'captured' && a.result.refundId);
-        const targetRefund = refundKey(l.attemptId, a.result.refundId);
-        const refund = await this.#load(ctx, targetRefund, s);
-        requireValid(
-          refund &&
-            refund.value.attemptId === l.attemptId &&
-            refund.value.state === 'pending' &&
-            refund.value.id === a.result.refundId &&
-            refund.value.paymentId === p.id &&
-            Array.isArray(refund.value.lines),
-        );
-        const reservedAmount = amount(refund.value.amount);
-        requireValid(
-          reservedAmount.currency === l.amount.currency &&
-            reservedAmount.minor === l.amount.minor &&
-            sameRefundLines(refundLines(refund.value.lines, this.#max), a.lines),
-        );
-        const fact = status === 'succeeded' ? 'succeeded' : 'declined';
-        const allocations = refundAllocation(p, a.lines, fact);
-        requireValid(allocations.amount.minor === l.amount.minor);
-        next = { ...p, version: natural(p.version + 1), components: allocations.components };
-        const state = decideRefund('pending', fact);
-        parts.push(
-          writeEntity(
-            ctx,
-            targetRefund,
-            refund.version,
-            {
-              id: a.result.refundId,
-              state,
-              attemptId: l.attemptId,
-              paymentId: p.id,
-              lines: a.lines,
-              amount: l.amount,
-            },
-            `refund.${state}`,
-            { attemptId: l.attemptId, amount: l.amount },
-          ),
-        );
-      } else {
-        if (p.active !== l.attemptId) return this.#latest(ctx, l.attemptId, s);
-        const state = decidePayment(
-          p.state,
-          reply.status === 'succeeded'
-            ? 'succeeded'
-            : reply.status === 'expired'
-              ? l.kind === 'authorize'
-                ? 'declined'
-                : 'expired'
-              : reply.status === 'challenge'
-                ? 'challenge'
-                : 'declined',
-        );
-        next = {
-          ...p,
-          state,
-          version: natural(p.version + 1),
-          active: terminal ? null : l.attemptId,
-          authorization:
-            state === 'authorized' && l.kind === 'authorize' ? reply.externalId! : p.authorization,
-          capture: state === 'captured' ? reply.externalId! : p.capture,
-        };
-      }
-      parts.push(
-        writeEntity(ctx, key('payment', p.id), p.version, next, 'payment.operation_updated', {
-          attemptId: l.attemptId,
-          kind: l.kind,
-          state: next.state,
-          amount: l.amount,
-        }),
-      );
-      if (reply.status === 'succeeded' && reply.externalId) {
-        const claim = key(
-          'processor_claim',
-          await commandDigest([ctx.tenant, l.account, l.kind, reply.externalId], s),
-        );
-        parts.push(
-          writeEntity(ctx, claim, 0, { attemptId: l.attemptId }, 'processor.claimed', {
-            attemptId: l.attemptId,
-          }),
-        );
-      }
-    }
-    const result = { ...a.result, status, paymentState: next.state, paymentVersion: next.version };
-    const value = { ...a, result, vaultId: terminal ? null : a.vaultId };
-    parts.push({
-      ...writeEntity(
-        ctx,
-        target,
-        version,
-        value,
-        terminal ? 'attempt.completed' : 'attempt.pending',
-        { kind: l.kind, status },
-      ),
-      due: [
-        {
-          queue: 'payment_recovery',
-          key: target,
-          dueAt: terminal ? null : natural(this.#clock.now() + this.#delay),
-        },
-      ],
-    });
-    await this.#commit(
-      ctx,
-      target,
-      `observe_${version}`,
-      await commandDigest([version, reply.status, reply.externalId ?? null, p.version], s),
-      parts,
-      s,
+  /**
+   * Records a merchant's decision for an attempt that is still pending or awaiting action, such as
+   * one parked on the `payment_reconciliation` queue. `command.expected` is the attempt version
+   * the merchant reviewed, so a concurrent change fails with `conflict`. The commit settles the
+   * payment exactly as a processor outcome would, releases a failed refund's reservation, clears
+   * the due entries and adds an `attempt.manually_resolved` fact. Replays return the same result.
+   */
+  async resolve(
+    input: Command,
+    attemptId: string,
+    decision: ManualResolution,
+    signal: AbortSignal,
+  ): Promise<PaymentResult> {
+    checkAbort(signal);
+    const c = checkedCommand(input),
+      id = identifier(attemptId),
+      d = manualResolution(decision);
+    const target = key('payment_attempt', id);
+    return this.#store.withinDeadline(
+      (s) =>
+        runCommand(
+          this.#store,
+          c,
+          target,
+          { attemptId: id, decision: d },
+          async (active) => {
+            const r = await this.#records.attempt(c.ctx, id, active);
+            requireValid(r);
+            if (r.version !== c.expected) throw new VersionConflictError();
+            requireValid(
+              r.value.result.status === 'pending' || r.value.result.status === 'requires_action',
+            );
+            const l = r.value.lookup;
+            const reply: ProcessorOutcome =
+              d.outcome === 'succeeded'
+                ? { ...l, status: 'succeeded', externalId: d.externalId }
+                : { ...l, status: 'declined' };
+            const settled = await this.#settlement.settle(
+              c.ctx,
+              r.value,
+              r.version,
+              reply,
+              active,
+              true,
+            );
+            requireValid(settled.kind === 'commit');
+            const audit: Mutation = {
+              tenant: c.ctx.tenant,
+              guards: [],
+              writes: [],
+              due: [],
+              facts: [
+                {
+                  key: target,
+                  type: 'attempt.manually_resolved',
+                  schemaVersion: 1,
+                  payload: { ...d, kind: l.kind },
+                },
+              ],
+            };
+            return {
+              change: mergeMutations(c.ctx, [...settled.parts, audit]),
+              result: settled.result,
+            };
+          },
+          (result) => {
+            const r = decodeResult(result);
+            requireValid(r.attemptId === id);
+            return r;
+          },
+          s,
+          'payment_resolution',
+        ),
+      signal,
     );
-    return reply.status === 'challenge' ? { ...result, challengeRef: reply.challengeRef! } : result;
   }
-  async #latest(ctx: Context, attemptId: string, s: AbortSignal): Promise<PaymentResult> {
-    const persisted = await this.#attempt(ctx, attemptId, s);
-    requireValid(persisted);
-    return persisted.value.result;
-  }
+  /**
+   * Advances compensation one step (finish the active operation, void, or refund the remainder)
+   * and returns the current payment for the next recovery step.
+   */
   async reverse(input: Context, paymentId: string, signal: AbortSignal): Promise<Payment> {
-    const ctx = context(input);
+    checkAbort(signal);
+    const ctx = Object.freeze(context(input)),
+      id = identifier(paymentId);
     return this.#store.withinDeadline(async (s) => {
-      const p = await this.load(ctx, paymentId, s);
+      const p = await this.#records.payment(ctx, id, s);
       requireValid(p);
       if (paymentReversed(p)) return p;
-      await this.#compensate(ctx, p, s);
-      const result = await this.load(ctx, paymentId, s);
+      await this.#reversal.advance(ctx, p, s);
+      const result = await this.#records.payment(ctx, id, s);
       requireValid(result);
       return result;
     }, signal);
-  }
-  async #compensate(ctx: Context, p: Payment, s: AbortSignal): Promise<void> {
-    if (p.active) {
-      await this.reconcile(ctx, p.active, s, p.account);
-      return;
-    }
-    const command: Command = { ctx, expected: p.version, key: id(`order_cancel_${p.version}`) };
-    const attemptId = `reversal_${await paymentAttemptId(command, p.id, s)}`;
-    if (p.state === 'authorized') {
-      await this.#executeAttempt(command, { kind: 'void', paymentId: p.id }, attemptId, s);
-      return;
-    }
-    requireValid(p.state === 'captured');
-    // A pending refund's quantities stay fenced until the payment recovery worker settles it.
-    if (p.components.some((c) => c.reserved)) {
-      const k = key('order_refund_work', p.id),
-        work = await this.#store.load(ctx, k, s);
-      checkedVersion(work, k);
-      if (work) {
-        const attemptId = identifier(work.value.attemptId);
-        const attempt = await this.attempt(ctx, attemptId, s);
-        if (
-          attempt?.paymentId === p.id &&
-          attempt.kind === 'refund' &&
-          attempt.status === 'pending'
-        )
-          await this.reconcile(ctx, attemptId, s, p.account);
-      }
-      return;
-    }
-    const lines = p.components
-      .filter((c) => c.returned < c.units)
-      .map((c) => ({ component: c.id, units: c.units - c.returned }));
-    await this.#executeAttempt(
-      command,
-      { kind: 'refund', paymentId: p.id, refundId: attemptId, lines },
-      attemptId,
-      s,
-    );
   }
   async close(signal?: AbortSignal): Promise<void> {
     await Promise.all([this.#calls.close(signal), this.#store.close(signal)]);

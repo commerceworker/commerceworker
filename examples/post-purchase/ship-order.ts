@@ -1,8 +1,11 @@
 import { MemoryCommerceStore } from '@commerceworker/events/testing';
 import { InventoryService } from '@commerceworker/inventory';
+import { money } from '@commerceworker/money';
 import {
   allocatableOrderQuantities,
+  archiveQuote,
   OrderService,
+  paymentComponents,
   pendingDeliveryQuantities,
 } from '@commerceworker/order';
 import { type PaymentProvider, PaymentService } from '@commerceworker/payment';
@@ -60,7 +63,12 @@ export async function placedOrder(
         account: 'merchant',
         method: { tenant: ctx.tenant, account: 'merchant', vaultId: 'vm_fixture' },
         amount: quote.totals.payable,
-        components: [{ id: 'invoice', amount: quote.totals.payable, units: 1 }],
+        // Placement requires the per-line, freight and additional-tax components of the quote.
+        components: paymentComponents(archiveQuote(quote)).map((c) => ({
+          id: c.id,
+          units: c.units,
+          amount: money(BigInt(c.minor), quote.currency),
+        })),
       },
       signal,
     );

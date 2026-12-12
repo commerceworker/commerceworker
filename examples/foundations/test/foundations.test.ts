@@ -7,13 +7,16 @@ import {
 import { ManualClock } from '@commerceworker/util/testing';
 
 test('two service instances share one commit boundary', async () => {
-  const store = new MemoryCommerceStore(new ManualClock());
-  try {
-    await testCommerceStore(
-      async () => ({ first: store, second: store, reader: new MemoryEventReader(store) }),
-      new AbortController().signal,
-    );
-  } finally {
-    await store.close();
-  }
+  await testCommerceStore(async (_signal, limits) => {
+    const clock = new ManualClock();
+    const store = new MemoryCommerceStore(clock, limits);
+    return {
+      first: store,
+      second: store,
+      reader: new MemoryEventReader(store),
+      now: () => clock.now(),
+      advance: (ms) => clock.advance(ms),
+      close: (signal) => store.close(signal),
+    };
+  }, new AbortController().signal);
 });

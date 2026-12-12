@@ -1,7 +1,11 @@
 export type Id<K extends string> = string & { readonly __brand: K };
+/** True for an opaque ASCII identifier of 1 to 128 bytes. */
+export function isIdentifier(value: unknown): value is string {
+  return typeof value === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(value);
+}
+/** Brands a trusted identifier, such as a constant or constructor option. Throws TypeError. */
 export function id<K extends string>(value: string): Id<K> {
-  if (typeof value !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(value))
-    throw new TypeError('Invalid identifier');
+  if (!isIdentifier(value)) throw new TypeError('Invalid identifier');
   return value as Id<K>;
 }
 export interface Context {

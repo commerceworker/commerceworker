@@ -3,9 +3,12 @@ import { test } from 'node:test';
 import {
   decideFulfillment,
   type Fulfillment,
+  type FulfillmentCommand,
+  type FulfillmentLimits,
   type FulfillmentLine,
   fulfillmentQuantities,
 } from '@commerceworker/fulfillment';
+import { CommerceError } from '@commerceworker/util';
 
 const f: Fulfillment = {
   id: 'shipment',
@@ -58,4 +61,70 @@ test('fulfillment quantities group warehouse slices by line and reject unsafe su
     () => fulfillmentQuantities([west, { ...east, quantity: Number.MAX_SAFE_INTEGER }]),
     { code: 'invalid' },
   );
+});
+
+const commands = ['allocate', 'dispatch', 'deliver', 'cancel'] as const;
+const isInvalid = (error: unknown) => error instanceof CommerceError && error.code === 'invalid';
+
+test('fulfillment rejects unknown commands, states and fields as invalid', () => {
+  for (const command of ['ship', '', null, 1])
+    assert.throws(() => decideFulfillment(f, command as unknown as FulfillmentCommand), isInvalid);
+  for (const input of [
+    { ...f, state: 'lost' },
+    { ...f, extra: true },
+    { ...f, lines: [{ ...f.lines[0]!, extra: 1 }] },
+    null,
+    'pending',
+  ])
+    assert.throws(() => decideFulfillment(input as unknown as Fulfillment, 'allocate'), isInvalid);
+});
+
+test('fulfillment rejects zero, negative and fractional slice quantities', () => {
+  for (const quantity of [0, -1, 1.5])
+    assert.throws(
+      () => decideFulfillment({ ...f, lines: [{ ...f.lines[0]!, quantity }] }, 'allocate'),
+      isInvalid,
+    );
+});
+
+test('fulfillment refuses transitions outside the state machine', () => {
+  const allocated = decideFulfillment(f, 'allocate');
+  const dispatched = decideFulfillment(allocated, 'dispatch');
+  const delivered = decideFulfillment(dispatched, 'deliver');
+  const cancelled = decideFulfillment(f, 'cancel');
+  assert.throws(() => decideFulfillment(f, 'deliver'), isInvalid);
+  assert.throws(() => decideFulfillment(f, 'dispatch'), isInvalid);
+  assert.throws(() => decideFulfillment(allocated, 'deliver'), isInvalid);
+  assert.throws(() => decideFulfillment(allocated, 'allocate'), isInvalid);
+  assert.throws(() => decideFulfillment(dispatched, 'cancel'), isInvalid);
+  for (const command of commands) {
+    assert.throws(() => decideFulfillment(delivered, command), isInvalid);
+    assert.throws(() => decideFulfillment(cancelled, command), isInvalid);
+  }
+});
+
+test('fulfillment enforces a per-slice quantity limit, 9,999 by default', () => {
+  const sized = (quantity: number): Fulfillment => ({
+    ...f,
+    lines: [{ ...f.lines[0]!, quantity }],
+  });
+  assert.equal(decideFulfillment(sized(9999), 'allocate').state, 'allocated');
+  assert.throws(() => decideFulfillment(sized(10_000), 'allocate'), isInvalid);
+  assert.throws(() => decideFulfillment(sized(10_000), 'allocate', 100), isInvalid);
+  assert.equal(
+    decideFulfillment(sized(10_000), 'allocate', { maxQuantity: 10_000 }).state,
+    'allocated',
+  );
+  assert.throws(() => decideFulfillment(sized(6), 'allocate', { maxQuantity: 5 }), isInvalid);
+  assert.throws(
+    () =>
+      decideFulfillment(
+        { ...f, lines: [...f.lines, { ...f.lines[0]!, location: 'east' }] },
+        'allocate',
+        { maxLines: 1 },
+      ),
+    { code: 'capacity' },
+  );
+  for (const limits of [{ maxQuantity: 0 }, { maxQuantity: 1_000_001 }, { maxSlices: 1 }, 0])
+    assert.throws(() => decideFulfillment(f, 'allocate', limits as FulfillmentLimits), RangeError);
 });

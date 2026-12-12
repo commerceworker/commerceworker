@@ -1,13 +1,21 @@
 import {
   allocate,
   type Currency,
+  currency as currencyOf,
   type Money,
   money,
   nonnegative,
   type Rounding,
   roundRatio,
 } from '@commerceworker/money';
-import { boundedList, id, integer, requireValid, uniqueIndex } from '@commerceworker/util';
+import {
+  boundedList,
+  identifier,
+  integer,
+  natural,
+  requireValid,
+  uniqueIndex,
+} from '@commerceworker/util';
 export interface EligibleLine {
   readonly id: string;
   readonly variantId: string;
@@ -34,40 +42,62 @@ export interface DiscountAllocation {
     readonly amount: Money;
   }[];
 }
+function object(value: unknown): void {
+  requireValid(value !== null && typeof value === 'object' && !Array.isArray(value));
+}
+/** Reads each rule field once and validates the copy. Malformed rules are `invalid`. */
 function validatedRule(rule: PromotionRule, code: Currency): PromotionRule {
-  const { group, variantId, kind } = rule;
-  const startsAt = integer(rule.startsAt, 0);
+  object(rule);
+  const { id, priority, group, variantId, kind, startsAt: from, endsAt: until } = rule;
+  const startsAt = natural(from);
   const base = {
-    id: id(rule.id),
-    priority: integer(rule.priority, 0),
+    id: identifier(id),
+    priority: natural(priority),
     startsAt,
-    endsAt: integer(rule.endsAt, startsAt + 1),
-    ...(group === undefined ? {} : { group: id(group) }),
-    ...(variantId === undefined ? {} : { variantId: id(variantId) }),
+    endsAt: natural(until, startsAt + 1),
+    ...(group === undefined ? {} : { group: identifier(group) }),
+    ...(variantId === undefined ? {} : { variantId: identifier(variantId) }),
   };
   if (kind === 'fixed') return { ...base, kind, amount: nonnegative(rule.amount, code) };
   requireValid(kind === 'percentage');
-  const rounding = rule.rounding;
+  const { bps, rounding } = rule;
   roundRatio(0n, 1n, rounding);
-  return { ...base, kind, bps: integer(rule.bps, 0, 10000), rounding };
+  return { ...base, kind, bps: natural(bps, 0, 10000), rounding };
 }
 
+/**
+ * Applies rules active at `at` (startsAt <= at < endsAt) to the basket. An empty basket returns
+ * `{ lines: [], applied: [] }` after checking only the rule count. Malformed lines or rules throw
+ * `CommerceError('invalid')`, more than the line or rule limit throws `CapacityError`, and an
+ * amount in another currency throws `CurrencyMismatchError` (`currency`).
+ */
 export function applyPromotions(
   lines: readonly EligibleLine[],
   rules: readonly PromotionRule[],
   at: number,
   limits?: { readonly lines?: number; readonly rules?: number },
 ): DiscountAllocation {
-  integer(at, 0);
+  natural(at);
   const maxLines = integer(limits?.lines ?? 100),
     maxRules = integer(limits?.rules ?? 32);
   const basket = boundedList(lines, maxLines).map((line) => {
-    const { minor, currency } = line.gross;
-    return { id: id(line.id), variantId: id(line.variantId), gross: { minor, currency } };
+    object(line);
+    const { id, variantId, gross } = line;
+    object(gross);
+    const { minor, currency } = gross;
+    return {
+      id: identifier(id),
+      variantId: identifier(variantId),
+      gross: { minor, currency },
+    };
   });
   uniqueIndex(basket, (line) => line.id, maxLines);
-  const code = basket[0]?.gross.currency;
-  requireValid(code);
+  const first = basket[0];
+  if (!first) {
+    boundedList(rules, maxRules);
+    return { lines: [], applied: [] };
+  }
+  const code = currencyOf(first.gross.currency);
   const remaining = basket.map((line) => nonnegative(line.gross, code).minor);
   const sorted = boundedList(rules, maxRules).map((rule) => validatedRule(rule, code));
   uniqueIndex(sorted, (rule) => rule.id, maxRules);

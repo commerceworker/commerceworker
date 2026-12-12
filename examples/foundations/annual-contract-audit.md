@@ -1,4 +1,4 @@
-# Rampart annual contract booking audit
+# Annual contract booking audit
 
 The example records one USD annual subscription per tenant and stable contract ID. Each committee member approves a contract revision and recurring amount. The contract authority must allocate a new revision whenever any signed term changes. The example treats the full amount as recurring for one year. Finance must classify fees, amendments, renewals and new-logo ARR before using this event in a production revenue report.
 

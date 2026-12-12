@@ -6,6 +6,7 @@ import {
   fulfillmentLines,
   fulfillmentQuantities,
 } from '@commerceworker/fulfillment';
+import { currency } from '@commerceworker/money';
 import {
   boundedList,
   CapacityError,
@@ -15,6 +16,7 @@ import {
   requireValid,
   uniqueIndex,
 } from '@commerceworker/util';
+import { orderReadCeilings } from './limits.ts';
 export type OrderLine = Readonly<{
   id: string;
   kind: 'physical' | 'digital';
@@ -61,6 +63,7 @@ export function verifyShipmentLines(
   requireValid(lines.every((line) => quantities.get(sliceKey(line)) === line.quantity));
 }
 export function orderCommand(a: OrderCommand, limit: number): OrderCommand {
+  requireValid(a !== null && typeof a === 'object' && !Array.isArray(a));
   if (a.kind === 'allocate') {
     fields(a, ['kind', 'fulfillmentId', 'lines']);
     return {
@@ -178,11 +181,22 @@ export function readOrder(v: unknown, limit: number, shipments: number): Order {
     version: natural(v.version, 1),
     quoteHash: v.quoteHash,
     state,
-    currency: identifier(v.currency),
+    currency: currency(v.currency as string),
     payable: v.payable,
     lines,
     fulfillments: fs,
   };
+}
+/** Decodes a stored order row against the fixed read ceilings and checks its identity. */
+export function decodeStoredOrder(
+  tenant: string,
+  orderId: string,
+  version: number,
+  value: unknown,
+): Order {
+  const o = readOrder(value, orderReadCeilings.lines, orderReadCeilings.fulfillments);
+  requireValid(o.id === orderId && o.tenant === tenant && o.version === version);
+  return o;
 }
 export function allocatableOrderQuantities(
   input: Order,

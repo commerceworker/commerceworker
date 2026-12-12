@@ -1,6 +1,6 @@
 import type { PaymentProvider } from '@commerceworker/payment';
 import { MemoryPaymentProcessor } from '@commerceworker/payment/testing';
-import { type Clock, requireValid, SystemClock } from '@commerceworker/util';
+import { type Clock, CommerceError, requireValid, SystemClock } from '@commerceworker/util';
 import { acceptPurchase, checkoutServices } from '../checkout/purchase.ts';
 import { basketWithClock } from '../quotes/basket.ts';
 import { SqliteCommerceStore } from './sqlite-store.ts';
@@ -22,7 +22,9 @@ export async function checkoutStep(
     if (step === 'accept') await acceptPurchase(services, request, signal);
     else {
       requireValid(await checkout.load(ctx, 'purchase', signal));
-      await checkout.recover(ctx, null, 50, signal);
+      const page = await checkout.recover(ctx, null, 50, signal);
+      const failure = page.failures.find((item) => item.id === 'purchase');
+      if (failure) throw new CommerceError(failure.code);
     }
     const state = await checkout.load(ctx, 'purchase', signal);
     const payment = await payments.load(ctx, 'purchase', signal);

@@ -7,9 +7,110 @@ import {
   VersionConflictError,
   writeEntity,
 } from '@commerceworker/events';
-import type { PaymentService } from '@commerceworker/payment';
+import { type PaymentService, ReconciliationRequiredError } from '@commerceworker/payment';
 import { signatureFields, type WebhookVerifier } from '@commerceworker/security';
-import { type Context, context, fields, id, identifier, requireValid } from '@commerceworker/util';
+import {
+  CapacityError,
+  CommerceError,
+  type Context,
+  checkAbort,
+  context,
+  fields,
+  id,
+  identifier,
+  integer,
+  requireValid,
+} from '@commerceworker/util';
+
+/** Largest notification body accepted, in bytes. */
+export const maxDeliveryBytes = 1024;
+type DeliveryState = 'pending' | 'done' | 'rejected' | 'parked';
+const states: readonly string[] = ['pending', 'done', 'rejected', 'parked'];
+
+/**
+ * Reads at most `maxBytes` from a request body. A declared `Content-Length` above the cap is
+ * refused before reading. An undeclared or understated body is counted while streaming and
+ * cancelled as soon as it passes the cap. Throws `CapacityError`, `CommerceError('invalid')` for
+ * a malformed or mismatched length, and `AbortedError` when `signal` aborts.
+ */
+export async function readBounded(
+  body: ReadableStream<Uint8Array> | null,
+  contentLength: string | null,
+  maxBytes: number,
+  signal: AbortSignal,
+): Promise<Uint8Array> {
+  checkAbort(signal);
+  integer(maxBytes, 0);
+  let declared: number | null = null;
+  if (contentLength !== null) {
+    requireValid(/^[0-9]{1,15}$/.test(contentLength));
+    declared = Number(contentLength);
+    if (declared > maxBytes) {
+      await body?.cancel().catch(() => undefined);
+      throw new CapacityError();
+    }
+  }
+  if (!body) {
+    requireValid(declared === null || declared === 0);
+    return new Uint8Array(0);
+  }
+  const reader = body.getReader();
+  const stop = () => {
+    reader.cancel().catch(() => undefined);
+  };
+  signal.addEventListener('abort', stop, { once: true });
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      checkAbort(signal);
+      if (done) break;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        stop();
+        throw new CapacityError();
+      }
+      chunks.push(value);
+    }
+  } catch (error) {
+    checkAbort(signal);
+    if (error instanceof CommerceError) throw error;
+    throw new CommerceError('invalid', { cause: error });
+  } finally {
+    signal.removeEventListener('abort', stop);
+    reader.releaseLock();
+  }
+  requireValid(declared === null || declared === total);
+  const out = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    out.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return out;
+}
+
+/** An HTTP handler reads the body within the cap before it verifies and accepts it. */
+export async function acceptRequest(
+  store: CommerceStore,
+  verifier: WebhookVerifier,
+  input: Context,
+  endpoint: string,
+  account: string,
+  request: Request,
+  signal: AbortSignal,
+): Promise<string> {
+  const header = request.headers.get('commerce-signature');
+  requireValid(header !== null);
+  const raw = await readBounded(
+    request.body,
+    request.headers.get('content-length'),
+    maxDeliveryBytes,
+    signal,
+  );
+  return acceptDelivery(store, verifier, input, endpoint, account, raw, header, signal);
+}
 
 // One trusted endpoint configuration selects its tenant and processor account.
 export async function acceptDelivery(
@@ -24,14 +125,15 @@ export async function acceptDelivery(
 ): Promise<string> {
   const ctx = Object.freeze(context(input));
   identifier(account);
+  if (raw.byteLength > maxDeliveryBytes) throw new CapacityError();
   const delivery = await verifier.verify(ctx, endpoint, raw, signatureFields(header), signal);
   const body = delivery.body;
-  requireValid(body.length <= 1024);
+  requireValid(body.length <= maxDeliveryBytes);
   let message: unknown;
   try {
     message = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(body));
-  } catch {
-    throw new TypeError('Invalid notification');
+  } catch (error) {
+    throw new CommerceError('invalid', { cause: error });
   }
   fields(message, ['attemptId']);
   const attemptId = identifier(message.attemptId);
@@ -51,7 +153,7 @@ export async function acceptDelivery(
     requireValid(
       row.value.tenant === ctx.tenant &&
         row.value.endpoint === endpoint &&
-        (row.value.state === 'pending' || row.value.state === 'done'),
+        states.includes(row.value.state as string),
     );
     if (row.value.digest !== delivery.digest || row.value.account !== account)
       throw new IdempotencyConflictError();
@@ -80,28 +182,54 @@ export async function acceptDelivery(
   }
   return jobId;
 }
+
+/**
+ * Settles one accepted delivery. A delivery for an approved authorization asks whether it
+ * expired: an inconclusive answer throws `transient` and the delivery stays due. A contradicting
+ * answer, or an attempt that needs merchant reconciliation, parks the delivery. A definitive
+ * `invalid` (an unknown attempt, or one for another account) rejects it. Each final state clears
+ * the due entry in the same commit.
+ */
 export async function processDelivery(
   store: CommerceStore,
   payments: PaymentService,
   input: Context,
   jobId: string,
   signal: AbortSignal,
-): Promise<void> {
+): Promise<DeliveryState> {
   const ctx = context(input),
     key = { kind: 'financial_delivery', id: identifier(jobId) },
     row = await store.load(ctx, key, signal);
   checkedVersion(row, key);
   requireValid(row && row.value.tenant === ctx.tenant);
-  if (row.value.state === 'done') return;
-  requireValid(row.value.state === 'pending');
-  const attemptId = identifier(row.value.attemptId);
-  await payments.reconcile(ctx, attemptId, signal, identifier(row.value.account));
+  const current = row.value.state;
+  requireValid(typeof current === 'string' && states.includes(current));
+  if (current !== 'pending') return current as DeliveryState;
+  const attemptId = identifier(row.value.attemptId),
+    account = identifier(row.value.account);
+  let state: DeliveryState;
+  try {
+    const recorded = await payments.attempt(ctx, attemptId, signal);
+    if (recorded?.kind === 'authorize' && recorded.status === 'succeeded') {
+      const observed = await payments.observeExpiry(ctx, attemptId, signal, account);
+      if (observed.status === 'inconclusive') throw new CommerceError('transient');
+      state = observed.status === 'contradicted' ? 'parked' : 'done';
+    } else {
+      await payments.reconcile(ctx, attemptId, signal, account);
+      state = 'done';
+    }
+  } catch (error) {
+    checkAbort(signal);
+    if (error instanceof ReconciliationRequiredError) state = 'parked';
+    else if (error instanceof CommerceError && error.code === 'invalid') state = 'rejected';
+    else throw error;
+  }
   const { tenant, ...batch } = writeEntity(
     ctx,
     key,
     row.version,
-    { ...row.value, state: 'done' },
-    'delivery.processed',
+    { ...row.value, state },
+    `delivery.${state === 'done' ? 'processed' : state}`,
     { attemptId },
   );
   requireValid(tenant === ctx.tenant);
@@ -112,16 +240,15 @@ export async function processDelivery(
         ...batch,
         operation: { namespace: 'financial_delivery', target: key, key: id('finish') },
         due: [{ queue: 'financial_webhooks', key, dueAt: null }],
-        digest: await commandDigest([jobId, 'done'], signal),
+        digest: await commandDigest([jobId, state], signal),
         result: { jobId },
       },
       signal,
     );
   } catch (error) {
-    if (
-      !(error instanceof VersionConflictError) ||
-      (await store.load(ctx, key, signal))?.value.state !== 'done'
-    )
-      throw error;
+    const settled = await store.load(ctx, key, signal);
+    if (!(error instanceof VersionConflictError) || settled?.value.state === 'pending') throw error;
+    return settled?.value.state as DeliveryState;
   }
+  return state;
 }

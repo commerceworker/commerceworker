@@ -36,14 +36,21 @@ export function availableStock(level: Pick<StockLevel, 'onHand' | 'held' | 'allo
   const remaining = onHand - held;
   return remaining - natural(level.allocated, 0, remaining);
 }
+/**
+ * Fixed ceiling on held slices when decoding a stored stock level. The configured
+ * `maxLiveSlices` applies only when admitting a new hold.
+ */
+export const stockReadSlices = 1000;
 export function stockRef(v: StockRef): StockRef {
+  requireValid(v !== null && typeof v === 'object');
   return { sku: identifier(v.sku), location: identifier(v.location) };
 }
 export async function stockKey(ref: StockRef, signal: AbortSignal): Promise<EntityKey> {
   const { sku, location } = stockRef(ref);
   return { kind: 'stock', id: await commandDigest([location, sku], signal) };
 }
-export function decodeStock(v: unknown, maxSlices: number): StockLevel {
+/** Decodes a stored stock level against the fixed read ceiling. */
+export function decodeStock(v: unknown): StockLevel {
   fields(v, ['sku', 'location', 'tenant', 'version', 'onHand', 'held', 'allocated', 'holds']);
   const sku = identifier(v.sku),
     location = identifier(v.location),
@@ -53,7 +60,7 @@ export function decodeStock(v: unknown, maxSlices: number): StockLevel {
   const seen = new Set<string>();
   let held = 0,
     slices = 0;
-  const holds = boundedList(v.holds, maxSlices).map((h: unknown) => {
+  const holds = boundedList(v.holds, stockReadSlices).map((h: unknown) => {
     fields(h, ['reservationId', 'quantity', 'slices', 'expiresAt']);
     const reservationId = identifier(h.reservationId);
     requireValid(!seen.has(reservationId));
@@ -61,7 +68,7 @@ export function decodeStock(v: unknown, maxSlices: number): StockLevel {
     const quantity = natural(h.quantity, 1),
       n = natural(h.slices, 1, quantity);
     held = natural(held + quantity);
-    slices = natural(slices + n, 1, maxSlices);
+    slices = natural(slices + n, 1, stockReadSlices);
     return { reservationId, quantity, slices: n, expiresAt: natural(h.expiresAt) };
   });
   requireValid(v.held === held && allocated <= onHand - held);
@@ -81,11 +88,10 @@ export function readStock(
   key: EntityKey,
   ctx: Context,
   ref: StockRef,
-  maxSlices: number,
 ): StockLevel | null {
   checkedVersion(row, key);
   if (!row) return null;
-  const s = decodeStock(row.value, maxSlices);
+  const s = decodeStock(row.value);
   requireValid(
     s.tenant === ctx.tenant &&
       s.sku === ref.sku &&

@@ -68,6 +68,7 @@ export function signedBytes(
   body: Uint8Array,
   maxBytes = 262144,
 ): Uint8Array<ArrayBuffer> {
+  requireValid(delivery !== null && typeof delivery === 'object');
   requireValid(
     delivery.version === 'v1' &&
       body instanceof Uint8Array &&
@@ -93,22 +94,30 @@ export function signedBytes(
   }
   return out;
 }
+/**
+ * Validates a key row from a key source. `from` and `until` are Unix epoch seconds and form the
+ * half-open interval `[from, until)`. Malformed rows throw `CommerceError('invalid')`.
+ */
 export function verificationKey(record: VerificationKey): VerificationKey {
-  const { key } = record;
-  const alg = key.algorithm as HmacKeyAlgorithm;
+  fields(record, ['tenant', 'endpoint', 'keyId', 'from', 'until', 'key']);
+  const { tenant, endpoint, keyId, from, until, key } = record;
+  requireValid(typeof CryptoKey === 'function' && (key as unknown) instanceof CryptoKey);
+  const alg = key.algorithm as Partial<HmacKeyAlgorithm>;
   requireValid(
     key.type === 'secret' &&
       alg.name === 'HMAC' &&
-      alg.hash.name === 'SHA-256' &&
+      alg.hash?.name === 'SHA-256' &&
+      typeof alg.length === 'number' &&
       alg.length >= 256 &&
       key.usages.includes('verify'),
   );
+  const start = natural(from);
   return {
-    tenant: identifier(record.tenant),
-    endpoint: identifier(record.endpoint),
-    keyId: identifier(record.keyId),
+    tenant: identifier(tenant),
+    endpoint: identifier(endpoint),
+    keyId: identifier(keyId),
     key,
-    from: natural(record.from),
-    until: natural(record.until, record.from + 1),
+    from: start,
+    until: natural(until, start + 1),
   };
 }

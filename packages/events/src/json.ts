@@ -1,6 +1,14 @@
 import { CapacityError, CommerceError, checkAbort, integer } from '@commerceworker/util';
 import type { Json } from './index.ts';
 
+/** Keys that can reach or shadow prototypes when a decoded object is merged or spread. */
+const forbidden: ReadonlySet<string> = new Set(['__proto__', 'constructor', 'prototype']);
+
+/**
+ * Encodes JSON with sorted keys. Depth counts from `input`, which is depth 0. Throws
+ * `CapacityError` past a limit and `CommerceError('invalid')` for non-JSON values or the keys
+ * `__proto__`, `constructor` and `prototype`.
+ */
 export function canonical(
   input: unknown,
   maxBytes: number,
@@ -44,6 +52,7 @@ export function canonical(
     const keys: string[] = [];
     for (const key in value) {
       if (keys.length >= maxItems || key.length > remaining) throw new CapacityError();
+      if (forbidden.has(key)) throw new CommerceError('invalid');
       keys.push(key);
     }
     keys.sort();
@@ -57,6 +66,16 @@ export function canonical(
     return `{${parts.join(',')}}`;
   }
   return visit(input, 0);
+}
+/** Throws `CapacityError` when a decoded JSON value nests deeper than `max` below itself. */
+export function checkDepth(value: unknown, max: number): void {
+  const pending: [unknown, number][] = [[value, 0]];
+  for (let next = pending.pop(); next; next = pending.pop()) {
+    const [node, depth] = next;
+    if (depth > max) throw new CapacityError();
+    if (node !== null && typeof node === 'object')
+      for (const child of Object.values(node)) pending.push([child, depth + 1]);
+  }
 }
 export function encodeCanonicalJson(
   value: unknown,

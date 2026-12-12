@@ -44,7 +44,7 @@ export class DispatchExport {
     this.#events = events;
     this.#orders = orders;
     this.#receiver = receiver;
-    this.#pageSize = integer(pageSize);
+    this.#pageSize = integer(pageSize, 1, 200);
   }
 
   async forwardPage(

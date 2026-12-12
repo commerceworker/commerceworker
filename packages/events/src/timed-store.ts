@@ -1,12 +1,4 @@
-import {
-  type Clock,
-  CommerceError,
-  type Context,
-  checkAbort,
-  safeDiagnostic,
-  TimedOperation,
-} from '@commerceworker/util';
-import { IdempotencyConflictError } from './idempotency-conflict-error.ts';
+import { type Clock, type Context, checkAbort, TimedOperation } from '@commerceworker/util';
 import type {
   ChangeSet,
   CommerceStore,
@@ -17,9 +9,12 @@ import type {
   Page,
   Snapshot,
 } from './index.ts';
-import { VersionConflictError } from './version-conflict-error.ts';
+import { storeError } from './store-error.ts';
 
-/** Bounds adapter waits, including calls whose underlying adapter ignores cancellation. */
+/**
+ * Bounds adapter waits, including calls whose underlying adapter ignores cancellation. Unknown
+ * adapter failures become `internal` on reads and `timeout` on commit (outcome unknown).
+ */
 export class TimedStore implements CommerceStore {
   #inner: CommerceStore;
   #calls: TimedOperation<(s: AbortSignal) => Promise<unknown>, unknown>;
@@ -67,15 +62,16 @@ export class TimedStore implements CommerceStore {
     if (this.#activeSignals.has(signal)) return work(signal);
     return (await this.#operations.run(work, signal)) as T;
   }
-  async #call<T>(call: (s: AbortSignal) => Promise<T>, signal: AbortSignal): Promise<T> {
+  async #call<T>(
+    call: (s: AbortSignal) => Promise<T>,
+    signal: AbortSignal,
+    write = false,
+  ): Promise<T> {
     try {
       return (await this.#calls.run(call, signal)) as T;
     } catch (error) {
       checkAbort(signal);
-      const { code } = safeDiagnostic(error);
-      if (code === 'conflict') throw new VersionConflictError();
-      if (code === 'idempotency') throw new IdempotencyConflictError();
-      throw new CommerceError(code, { cause: error });
+      throw storeError(error, write);
     }
   }
   load(ctx: Context, key: EntityKey, s: AbortSignal): Promise<Snapshot | null> {
@@ -88,7 +84,7 @@ export class TimedStore implements CommerceStore {
     return this.#call((signal) => this.#inner.due(ctx, q, signal), s);
   }
   commit(ctx: Context, change: ChangeSet, s: AbortSignal): Promise<CommitReceipt> {
-    return this.#call((signal) => this.#inner.commit(ctx, change, signal), s);
+    return this.#call((signal) => this.#inner.commit(ctx, change, signal), s, true);
   }
   async close(signal?: AbortSignal): Promise<void> {
     await Promise.all([this.#operations.close(signal), this.#calls.close(signal)]);

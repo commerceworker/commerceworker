@@ -1,8 +1,12 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
+  CapacityError,
   CommerceError,
+  context,
+  fields,
   id,
+  identifier,
   RetryingOperation,
   SystemClock,
   safeDiagnostic,
@@ -26,8 +30,8 @@ const echo = {
   },
 };
 test('diagnostics drop input and unsafe causes', () => {
-  assert.throws(() => id('bad id'));
-  assert.deepEqual(safeDiagnostic(new Error('secret')), { code: 'invalid' });
+  assert.throws(() => id('bad id'), TypeError);
+  assert.deepEqual(safeDiagnostic(new Error('secret')), { code: 'internal', retry: 'reconcile' });
   for (const code of [
     'aborted',
     'expired',
@@ -39,15 +43,27 @@ test('diagnostics drop input and unsafe causes', () => {
     'capacity',
     'idempotency',
     'invalid',
+    'internal',
+    'reconciliation',
   ] as const) {
     const e = new CommerceError(code, { cause: new Error('secret') });
     assert.equal(safeDiagnostic(e).code, code);
-    assert.doesNotMatch(String(e.cause), /secret/);
+    assert.doesNotMatch(JSON.stringify(e.cause), /secret/);
+    assert.deepEqual(e.cause, { code: 'internal', retry: 'reconcile' });
   }
+  const wrapped = new CommerceError('timeout', { cause: new CommerceError('transient') });
+  assert.deepEqual(wrapped.cause, { code: 'transient', retry: 'retry' });
+  assert.equal(new CommerceError('capacity').retry, 'never');
+  assert.equal(new CommerceError('reconciliation').retry, 'reconcile');
+  assert.deepEqual(new CapacityError({ cause: new Error('x') }).cause, {
+    code: 'internal',
+    retry: 'reconcile',
+  });
 });
 test('clocks guard capacity, abort, ordering and disposal', async () => {
+  const fixture = new ManualClock();
+  await testClock(fixture, (ms) => fixture.advance(ms), signal);
   const clock = new ManualClock(0, 2);
-  await testClock(clock, (ms) => clock.advance(ms), signal);
   const ctrl = new AbortController();
   const first = clock.sleep(2, ctrl.signal);
   const second = clock.sleep(5, signal);
@@ -62,6 +78,11 @@ test('clocks guard capacity, abort, ordering and disposal', async () => {
   assert.ok(system.now() > 0);
   await system.sleep(1, signal);
   await system.close(signal);
+  const real = new SystemClock();
+  await testClock(real, (ms) => new Promise((resolve) => setTimeout(resolve, ms + 5)), signal, {
+    exact: false,
+  });
+  await real.close();
 });
 test('retry only handles classified transient errors and honors caller abort', async () => {
   const clock = new ManualClock();
@@ -121,13 +142,97 @@ test('deadlines bound uncooperative calls and release capacity on settlement', a
     },
     clock,
   );
-  await assert.rejects(bad.run(1, signal), { code: 'invalid' });
+  await assert.rejects(bad.run(1, signal), { code: 'internal' });
+});
+test('a clock that refuses the deadline fails the call before the inner call starts', async () => {
+  let started = 0;
+  const inner = {
+    run: async () => {
+      started++;
+      return 1;
+    },
+  };
+  const full = new ManualClock(0, 1);
+  const parked = full.sleep(1000, signal);
+  await assert.rejects(new TimedOperation(inner, full).run(0, signal), { code: 'capacity' });
+  const closed = new ManualClock();
+  await closed.close();
+  await assert.rejects(new TimedOperation(inner, closed).run(0, signal), { code: 'closed' });
+  assert.equal(started, 0);
+  full.advance(1000);
+  await parked;
+});
+test('a deadline failure after the inner call starts is reported as unknown outcome', async () => {
+  const clock = new ManualClock();
+  const op = new TimedOperation({ run: async () => new Promise<number>(() => {}) }, clock);
+  const pending = op.run(1, signal);
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  await clock.close();
+  await assert.rejects(pending, { code: 'timeout', retry: 'reconcile' });
+});
+test('retry policies are bounded and retry only retryable classes', async () => {
+  const clock = new ManualClock();
+  assert.throws(() => new RetryingOperation(echo, clock, { attempts: 11 }), RangeError);
+  assert.throws(
+    () => new RetryingOperation(echo, clock, { baseMs: 2000, maxMs: 1000 }),
+    RangeError,
+  );
+  let calls = 0;
+  const flaky = new RetryingOperation(
+    {
+      run: async () => {
+        calls++;
+        if (calls === 1) throw new CommerceError('transient');
+        return 4;
+      },
+    },
+    new SystemClock(),
+    { attempts: 2, baseMs: 0, maxMs: 0 },
+  );
+  assert.equal(await flaky.run(0, signal), 4);
+  calls = 0;
+  const full = new RetryingOperation(
+    {
+      run: async () => {
+        calls++;
+        throw new CapacityError();
+      },
+    },
+    new SystemClock(),
+    { attempts: 3, baseMs: 0, maxMs: 0 },
+  );
+  await assert.rejects(full.run(0, signal), { code: 'capacity' });
+  assert.equal(calls, 1);
+  let seen: AbortSignal | undefined;
+  const probe = new RetryingOperation(
+    {
+      run: async (_: number, s: AbortSignal) => {
+        seen = s;
+        return 1;
+      },
+    },
+    clock,
+  );
+  await probe.run(0, signal);
+  assert.equal(seen, signal);
+});
+test('boundary helpers reject untrusted input with CommerceError', () => {
+  for (const bad of ['bad id', '', 'x'.repeat(129), 5, null])
+    assert.throws(() => identifier(bad), { code: 'invalid' });
+  assert.throws(() => context(null as never), { code: 'invalid' });
+  assert.throws(() => context({ tenant: 'a b', correlation: 'c' } as never), { code: 'invalid' });
+  const hidden = { a: 1 };
+  Object.defineProperty(hidden, 'b', { value: 2, enumerable: false });
+  assert.throws(() => fields(hidden, ['a']), { code: 'invalid' });
+  assert.throws(() => fields({ a: 1, [Symbol('s')]: 2 }, ['a']), { code: 'invalid' });
+  fields({ a: 1 }, ['a']);
 });
 test('trace sinks are bounded and observer errors are isolated', async () => {
   const sink = new MemoryTraceSink(1);
-  testTraceSink(sink, () => sink.events);
+  testTraceSink(sink, () => sink.events, { limit: 1, dropped: () => sink.dropped });
+  const dropped = sink.dropped;
   await testOperation(new TracedOperation(echo, sink), signal);
-  assert.equal(sink.dropped, 1);
+  assert.equal(sink.dropped, dropped + 2);
   for (const record of [
     () => {
       throw Error('sync');
@@ -157,7 +262,8 @@ test('disposing a timed operation cancels its active timer', async () => {
   const clock = new ManualClock();
   const op = new TimedOperation({ run: async () => new Promise(() => {}) }, clock);
   const pending = op.run(1, signal);
+  await new Promise((resolve) => setTimeout(resolve, 0));
   await op[Symbol.asyncDispose]();
-  await assert.rejects(pending, { code: 'aborted' });
+  await assert.rejects(pending, { code: 'timeout' });
   await assert.rejects(op.run(1, signal), { code: 'closed' });
 });

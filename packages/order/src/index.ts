@@ -1,3 +1,4 @@
+export { defaultOrderLimits, type OrderLimits, orderReadCeilings } from './limits.ts';
 export {
   allocatableOrderQuantities,
   decideOrder,
@@ -7,5 +8,13 @@ export {
   type OrderState,
   pendingDeliveryQuantities,
 } from './order.ts';
+export {
+  type CancellationAttempt,
+  type OrderCancellationOptions,
+  type OrderCancellationPage,
+  OrderCancellationWorker,
+} from './order-cancellation-worker.ts';
+export { OrderHistory, type OrderHistoryOptions } from './order-history.ts';
 export { OrderService, type OrderServiceOptions, type Placement } from './order-service.ts';
-export { type ArchivedQuote, archiveQuote } from './snapshot.ts';
+export { type PaymentComponent, paymentComponents } from './payment-funding.ts';
+export { type ArchivedQuote, archiveQuote, readArchivedQuote } from './snapshot.ts';

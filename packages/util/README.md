@@ -12,4 +12,21 @@ await wait
 await clock.close()
 ```
 
-TimedOperation bounds the caller's wait and counts unfinished calls against its concurrency limit. Only classify an adapter failure as transient when repeating the request is safe. Wrap a RetryingOperation inside a TimedOperation to impose a deadline across all retries. Closing a clock cancels its outstanding sleeps.
+TimedOperation bounds the caller's wait and counts unfinished calls against its concurrency limit. It acquires its deadline timer before starting the inner call, so a full or closed clock refuses the call before any effect. Once the inner call has started, a deadline that ends or fails is reported as `timeout`: the outcome is unknown and must be reconciled. Only classify an adapter failure as transient when repeating the request is safe. Wrap a RetryingOperation inside a TimedOperation to impose a deadline across all retries. Closing a clock cancels its outstanding sleeps.
+
+RetryingOperation takes a policy: `{ attempts, baseMs, maxMs }` with defaults 3, 100 and 1,000. Attempts are capped at 10. It retries only errors whose retry class is `retry` (`transient`).
+
+## Errors
+
+Every error is a `CommerceError` with a stable `code` and a `retry` class:
+
+| Retry class | Codes | Meaning |
+|---|---|---|
+| `retry` | `transient` | Safe to repeat within limits. |
+| `reload` | `conflict` | Reread the current version, then decide again. |
+| `reconcile` | `timeout`, `internal`, `reconciliation` | The outcome is unknown, or automatic recovery has stopped. Look it up, or have a merchant resolve it, before repeating a write. |
+| `never` | all others | Repeating the same request fails the same way. |
+
+`internal` covers any thrown value that is not a `CommerceError`, such as an adapter bug or network failure. An error's `cause` keeps only the code and retry class of the original failure, never its message. `safeDiagnostic(error)` returns the same `{ code, retry }` pair.
+
+Use `identifier`, `context`, `natural`, `fields` and `requireValid` to validate untrusted input: they throw `CommerceError('invalid')`. `id` and `integer` throw `TypeError` and `RangeError`, and are meant for constructor options and constants.

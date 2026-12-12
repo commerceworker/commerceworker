@@ -5,7 +5,7 @@ import {
   type Context,
   checkAbort,
   context,
-  id,
+  identifier,
   integer,
   natural,
 } from '@commerceworker/util';
@@ -24,7 +24,7 @@ import type {
   Page,
   Snapshot,
 } from '../src/index.ts';
-import { canonical } from '../src/json.ts';
+import { canonical, checkDepth } from '../src/json.ts';
 import { VersionConflictError } from '../src/version-conflict-error.ts';
 
 export interface StoreLimits {
@@ -40,6 +40,8 @@ export interface StoreLimits {
   readonly depth?: number;
   readonly page?: number;
   readonly replayMs?: number;
+  /** Most expired receipts removed from other tenants when a global limit is reached. */
+  readonly sweep?: number;
 }
 interface Stored<T> {
   readonly value: T;
@@ -64,25 +66,66 @@ const defaults = {
   facts: 512,
   // A commit can contain hundreds of individually guarded records and audit facts.
   items: 65536,
+  // Applied to each write value, fact payload and the result, each counted from its own root.
   depth: 12,
   page: 200,
   replayMs: 604800000,
+  sweep: 256,
 };
+const ceilings: { readonly [K in keyof typeof defaults]: number } = {
+  records: 100_000_000,
+  tenantRecords: 100_000_000,
+  bytes: 2 ** 40,
+  commitBytes: 64 * 1024 * 1024,
+  snapshotBytes: 64 * 1024 * 1024,
+  factBytes: 64 * 1024 * 1024,
+  entities: 65536,
+  facts: 65536,
+  items: 4_194_304,
+  depth: 64,
+  page: 1000,
+  replayMs: 366 * 86_400_000,
+  sweep: 65536,
+};
+/** Envelope levels above a write value or fact payload: change, list, entry. */
+const envelopeDepth = 3;
+function limitsOf(input: StoreLimits): typeof defaults {
+  if (input === null || typeof input !== 'object' || Array.isArray(input))
+    throw new TypeError('Invalid limits');
+  const limits: Record<string, number> = { ...defaults };
+  for (const [key, value] of Object.entries(input)) {
+    if (!Object.hasOwn(defaults, key)) throw new RangeError(`Unknown limit ${key}`);
+    if (value !== undefined) limits[key] = value as number;
+  }
+  for (const key of Object.keys(defaults) as (keyof typeof defaults)[])
+    integer(limits[key]!, 1, ceilings[key]);
+  const l = limits as typeof defaults;
+  if (
+    l.tenantRecords > l.records ||
+    l.commitBytes > l.bytes ||
+    l.snapshotBytes > l.commitBytes ||
+    l.factBytes > l.commitBytes ||
+    l.entities > l.items ||
+    l.facts > l.items
+  )
+    throw new RangeError('Incoherent limits');
+  return l;
+}
 function keyOf(k: EntityKey): string {
   fields(k, ['kind', 'id']);
-  return JSON.stringify([id(k.kind), id(k.id)]);
+  return JSON.stringify([identifier(k.kind), identifier(k.id)]);
 }
 function opOf(op: OperationKey): string {
   fields(op, ['namespace', 'target', 'key']);
-  return JSON.stringify([id(op.namespace), keyOf(op.target), id(op.key)]);
+  return JSON.stringify([identifier(op.namespace), keyOf(op.target), identifier(op.key)]);
 }
 function size(value: unknown): number {
   return new TextEncoder().encode(JSON.stringify(value)).length;
 }
 function validAt(change: ChangeSet, now: number): void {
   if (
-    (change.validFrom !== undefined && now < integer(change.validFrom, 0)) ||
-    (change.validUntil !== undefined && now >= integer(change.validUntil, 0))
+    (change.validFrom !== undefined && now < natural(change.validFrom)) ||
+    (change.validUntil !== undefined && now >= natural(change.validUntil))
   )
     throw new CommerceError('expired');
 }
@@ -128,7 +171,8 @@ function dueOffset(token: string | null | undefined, tenant: string, queue: stri
       if (
         Array.isArray(key) &&
         key.length === 2 &&
-        value === duePosition({ dueAt, key: { kind: id(key[0]), id: id(key[1]) }, queue })
+        value ===
+          duePosition({ dueAt, key: { kind: identifier(key[0]), id: identifier(key[1]) }, queue })
       )
         return value;
     } catch {
@@ -168,21 +212,32 @@ export class MemoryCommerceStore implements CommerceStore, EventReader {
   #count = 0;
   #bytes = 0;
   #closed = false;
+  /**
+   * Throws `TypeError` for a missing clock and `RangeError` for an unknown limit key, a limit
+   * outside 1..ceiling, or an incoherent combination such as `tenantRecords > records` or
+   * `snapshotBytes > commitBytes`.
+   */
   constructor(clock: Clock, limits: StoreLimits = {}) {
     if (typeof clock?.now !== 'function') throw new TypeError('Invalid clock');
     this.#clock = clock;
-    this.#limits = { ...defaults, ...limits };
-    for (const value of Object.values(this.#limits)) integer(value);
+    this.#limits = limitsOf(limits);
   }
   #context(input: Context, signal: AbortSignal): Context {
     checkAbort(signal);
     if (this.#closed) throw new CommerceError('closed');
     return context(input);
   }
+  /** Yields once so an abort raised while the call is pending is honored before any effect. */
+  async #wait(signal: AbortSignal): Promise<void> {
+    await null;
+    checkAbort(signal);
+    if (this.#closed) throw new CommerceError('closed');
+  }
   async load(input: Context, key: EntityKey, signal: AbortSignal): Promise<Snapshot | null> {
     const ctx = this.#context(input, signal);
-    const p = this.#tenants.get(ctx.tenant);
     const k = keyOf(key);
+    await this.#wait(signal);
+    const p = this.#tenants.get(ctx.tenant);
     return structuredClone(p?.rows.get(k)?.value ?? null);
   }
   async receipt(
@@ -191,8 +246,9 @@ export class MemoryCommerceStore implements CommerceStore, EventReader {
     signal: AbortSignal,
   ): Promise<CommitReceipt | null> {
     const ctx = this.#context(input, signal);
-    const p = this.#tenants.get(ctx.tenant);
     const k = opOf(op);
+    await this.#wait(signal);
+    const p = this.#tenants.get(ctx.tenant);
     const r = p?.receipts.get(k);
     const now = natural(this.#clock.now());
     return r && r.expires > now ? structuredClone(r.value) : null;
@@ -204,8 +260,10 @@ export class MemoryCommerceStore implements CommerceStore, EventReader {
     signal: AbortSignal,
   ): Promise<EventPage> {
     const ctx = this.#context(input, signal);
+    // A limit above the page maximum is a caller error, not a transient capacity refusal.
+    natural(limit, 1, this.#limits.page);
+    await this.#wait(signal);
     const p = this.#tenants.get(ctx.tenant);
-    integer(limit, 1, this.#limits.page);
     const start =
       after === null ? 0 : natural(position(after, ctx.tenant, ''), 1, p?.events.length ?? 0);
     const items = p?.events.slice(start, start + limit) ?? [];
@@ -217,10 +275,12 @@ export class MemoryCommerceStore implements CommerceStore, EventReader {
   }
   async due(input: Context, query: DueQuery, signal: AbortSignal): Promise<Page<EntityKey>> {
     const ctx = this.#context(input, signal);
-    const p = this.#tenants.get(ctx.tenant);
-    const queue = id(query.queue);
+    fields(query, ['queue', 'after', 'limit']);
+    const queue = identifier(query.queue);
     const offset = dueOffset(query.after, ctx.tenant, queue);
-    const limit = integer(query.limit ?? Math.min(50, this.#limits.page), 1, this.#limits.page);
+    const limit = natural(query.limit ?? Math.min(50, this.#limits.page), 1, this.#limits.page);
+    await this.#wait(signal);
+    const p = this.#tenants.get(ctx.tenant);
     const now = natural(this.#clock.now());
     const rows = p?.scheduled.get(queue) ?? [];
     const start = offset ? lowerBound(rows, offset, true) : 0;
@@ -241,9 +301,13 @@ export class MemoryCommerceStore implements CommerceStore, EventReader {
     signal: AbortSignal,
   ): Promise<CommitReceipt> {
     const ctx = this.#context(inputContext, signal);
-    const p = this.#tenants.get(ctx.tenant) ?? fresh();
     const l = this.#limits;
-    const change = JSON.parse(canonical(input, l.commitBytes, l.items, l.depth)) as ChangeSet;
+    // Detach the caller's object before waiting, so later mutation cannot change the commit.
+    const change = JSON.parse(
+      canonical(input, l.commitBytes, l.items, l.depth + envelopeDepth),
+    ) as ChangeSet;
+    await this.#wait(signal);
+    const p = this.#tenants.get(ctx.tenant) ?? fresh();
     fields(change, [
       'operation',
       'digest',
@@ -258,6 +322,7 @@ export class MemoryCommerceStore implements CommerceStore, EventReader {
     for (const list of [change.guards, change.writes, change.due, change.facts])
       if (!Array.isArray(list)) throw new CommerceError('invalid');
     record(change.result);
+    checkDepth(change.result, l.depth);
     const op = opOf(change.operation);
     if (typeof change.digest !== 'string' || !/^[a-f0-9]{64}$/.test(change.digest))
       throw new CommerceError('invalid');
@@ -281,7 +346,7 @@ export class MemoryCommerceStore implements CommerceStore, EventReader {
       fields(g, ['key', 'expected']);
       const k = keyOf(g.key);
       if (guards.has(k)) throw new CommerceError('invalid');
-      if ((p.rows.get(k)?.value.version ?? 0) !== integer(g.expected, 0))
+      if ((p.rows.get(k)?.value.version ?? 0) !== natural(g.expected))
         throw new VersionConflictError();
       guards.set(k, g.expected);
     }
@@ -291,10 +356,11 @@ export class MemoryCommerceStore implements CommerceStore, EventReader {
     for (const w of change.writes) {
       fields(w, ['key', 'value', 'schemaVersion']);
       record(w.value);
+      checkDepth(w.value, l.depth);
       const k = keyOf(w.key);
       const version = guards.get(k);
       if (version === undefined || writes.has(k)) throw new CommerceError('invalid');
-      integer(w.schemaVersion);
+      natural(w.schemaVersion, 1);
       const row = stored({ ...w, version: version + 1 });
       if (row.bytes > l.snapshotBytes) throw new CapacityError();
       const old = p.rows.get(k);
@@ -306,12 +372,13 @@ export class MemoryCommerceStore implements CommerceStore, EventReader {
     const events = change.facts.map((f, i) => {
       fields(f, ['key', 'type', 'payload', 'schemaVersion']);
       record(f.payload);
+      checkDepth(f.payload, l.depth);
       const k = keyOf(f.key);
       const row = writes.get(k);
       if (!row) throw new CommerceError('invalid');
       if (typeof f.type !== 'string') throw new CommerceError('invalid');
-      id(f.type.replaceAll('.', '_'));
-      integer(f.schemaVersion);
+      identifier(f.type.replaceAll('.', '_'));
+      natural(f.schemaVersion, 1);
       audited.add(k);
       const sequence = p.events.length + i + 1;
       const event = {
@@ -336,7 +403,7 @@ export class MemoryCommerceStore implements CommerceStore, EventReader {
     for (const d of change.due) {
       fields(d, ['key', 'queue', 'dueAt']);
       const entity = keyOf(d.key);
-      const k = JSON.stringify([id(d.queue), entity]);
+      const k = JSON.stringify([identifier(d.queue), entity]);
       if (!guards.has(entity) || due.has(k)) throw new CommerceError('invalid');
       const old = p.due.get(k);
       if (old) {
@@ -345,7 +412,7 @@ export class MemoryCommerceStore implements CommerceStore, EventReader {
       }
       if (d.dueAt === null) due.set(k, null);
       else {
-        integer(d.dueAt, 0);
+        natural(d.dueAt);
         const entry = stored(d);
         count++;
         bytes += entry.bytes;
@@ -373,12 +440,12 @@ export class MemoryCommerceStore implements CommerceStore, EventReader {
     }
     count++;
     bytes += receipt.bytes;
-    if (
-      this.#count + count > l.records ||
-      p.count + count > l.tenantRecords ||
-      this.#bytes + bytes > l.bytes
-    )
-      throw new CapacityError();
+    if (p.count + count > l.tenantRecords) throw new CapacityError();
+    if (this.#count + count > l.records || this.#bytes + bytes > l.bytes) {
+      this.#sweep(p, now);
+      if (this.#count + count > l.records || this.#bytes + bytes > l.bytes)
+        throw new CapacityError();
+    }
     // No await between preconditions and publication. All objects above are detached wire values.
     if (change.validFrom !== undefined || change.validUntil !== undefined)
       validAt(change, natural(this.#clock.now()));
@@ -407,6 +474,25 @@ export class MemoryCommerceStore implements CommerceStore, EventReader {
     this.#count += count;
     this.#bytes += bytes;
     return structuredClone(receipt.value);
+  }
+  /**
+   * Removes up to `limits.sweep` expired receipts from other tenants. Expired receipts are already
+   * invisible, so removing them is safe even if the commit that triggered the sweep then fails.
+   */
+  #sweep(current: Partition, now: number): void {
+    let budget = this.#limits.sweep;
+    for (const p of this.#tenants.values()) {
+      if (p === current) continue;
+      for (const [key, r] of p.receipts) {
+        if (budget <= 0) return;
+        if (r.expires > now) continue;
+        budget--;
+        p.receipts.delete(key);
+        p.count--;
+        this.#count--;
+        this.#bytes -= r.bytes;
+      }
+    }
   }
   async close(signal?: AbortSignal): Promise<void> {
     this.#closed = true;

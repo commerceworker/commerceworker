@@ -1,4 +1,4 @@
-import { DatabaseSync, type SQLOutputValue } from 'node:sqlite';
+import { DatabaseSync } from 'node:sqlite';
 import {
   type ChangeSet,
   type CommerceStore,
@@ -19,6 +19,7 @@ import {
 import {
   boundedList,
   CapacityError,
+  type Clock,
   CommerceError,
   type Context,
   checkAbort,
@@ -30,6 +31,8 @@ import {
   requireValid,
 } from '@commerceworker/util';
 import { schema } from './schema.ts';
+import { sqliteGuarded, sqliteTransaction } from './sqlite-errors.ts';
+import { operationToken, storedEvent, storedReceipt, storedSnapshot } from './stored-rows.ts';
 
 const defaults = {
   maxDatabasePages: 262144,
@@ -44,49 +47,78 @@ const defaults = {
   replayMs: 604800000,
 };
 type Limits = typeof defaults;
+const ceilings: Limits = {
+  maxDatabasePages: 1073741823,
+  commitBytes: 16777216,
+  items: 1048576,
+  depth: 64,
+  snapshotBytes: 16777216,
+  factBytes: 16777216,
+  entities: 65536,
+  facts: 65536,
+  page: 10000,
+  replayMs: 31536000000,
+};
+function limits(input: Partial<Limits>): Limits {
+  if (input === null || typeof input !== 'object') throw new TypeError('Invalid limits');
+  for (const key of Reflect.ownKeys(input))
+    if (typeof key !== 'string' || !Object.hasOwn(defaults, key))
+      throw new TypeError('Unknown limit');
+  const value = { ...defaults, ...input };
+  for (const key of Object.keys(defaults) as (keyof Limits)[])
+    integer(value[key], 1, ceilings[key]);
+  if (value.snapshotBytes > value.commitBytes || value.factBytes > value.commitBytes)
+    throw new RangeError('Snapshot and fact limits must not exceed the commit limit');
+  return value;
+}
+const encoder = new TextEncoder();
 function keyTuple(k: EntityKey): [string, string] {
   fields(k, ['kind', 'id']);
   return [identifier(k.kind), identifier(k.id)];
 }
 function operationKey(op: OperationKey): string {
   fields(op, ['namespace', 'target', 'key']);
-  return JSON.stringify([identifier(op.namespace), ...keyTuple(op.target), identifier(op.key)]);
+  const [kind, id] = keyTuple(op.target);
+  return operationToken({
+    namespace: identifier(op.namespace),
+    target: { kind, id },
+    key: identifier(op.key) as OperationKey['key'],
+  });
 }
-function record(v: unknown): void {
+function record(v: unknown, depth: number): void {
   requireValid(v !== null && typeof v === 'object' && !Array.isArray(v));
+  depthWithin(v, depth);
+}
+// Same count as the memory store: the value is depth 0 and every nested node adds one.
+function depthWithin(value: unknown, max: number): void {
+  const pending: [unknown, number][] = [[value, 0]];
+  for (let next = pending.pop(); next; next = pending.pop()) {
+    const [node, depth] = next;
+    if (depth > max) throw new CapacityError();
+    if (node !== null && typeof node === 'object')
+      for (const child of Object.values(node)) pending.push([child, depth + 1]);
+  }
 }
 function stored(v: unknown, limit: number): string {
   const json = JSON.stringify(v);
-  if (Buffer.byteLength(json) > limit) throw new CapacityError();
+  if (json.length > limit || encoder.encode(json).byteLength > limit) throw new CapacityError();
   return json;
 }
-function parse<T>(v: SQLOutputValue | undefined): T {
-  requireValid(typeof v === 'string');
-  return JSON.parse(v) as T;
+function json(text: string): unknown {
+  try {
+    return JSON.parse(text);
+  } catch {
+    throw new CommerceError('invalid');
+  }
 }
 function cursor(value: string | null | undefined, tenant: string, stream: string): unknown[] {
   if (value == null) return [];
   requireValid(typeof value === 'string' && value.length <= 1024);
-  const tuple: unknown = JSON.parse(value);
+  const tuple = json(value);
   requireValid(
     Array.isArray(tuple) && tuple[0] === tenant && tuple[1] === stream && tuple.length > 2,
   );
   return tuple.slice(2);
-}
-function safe<T>(work: () => T): T {
-  try {
-    return work();
-  } catch (error) {
-    if (error instanceof CommerceError) throw error;
-    const code =
-      error && typeof error === 'object' && 'errcode' in error && typeof error.errcode === 'number'
-        ? error.errcode & 255
-        : 0;
-    throw new CommerceError(
-      code === 5 || code === 6 ? 'transient' : code === 13 || code === 18 ? 'capacity' : 'invalid',
-      { cause: error },
-    );
-  }
 }
 function validAt(change: ChangeSet, now: number): void {
   if (
@@ -98,20 +130,26 @@ function validAt(change: ChangeSet, now: number): void {
 export class SqliteCommerceStore implements CommerceStore, EventReader {
   #db: DatabaseSync;
   #limits: Limits;
+  #clock: Pick<Clock, 'now'> | null;
   #closed = false;
-  constructor(file: string, limits: Partial<Limits> = {}) {
-    this.#limits = { ...defaults, ...limits };
-    for (const n of Object.values(this.#limits)) integer(n);
-    this.#db = safe(() => new DatabaseSync(file));
+  /**
+   * Opens `file`. Validity windows, due deadlines and receipt expiry use SQLite's wall clock by
+   * default. Pass a clock only when every connection to the file shares it, as in tests.
+   */
+  constructor(file: string, options: Partial<Limits> = {}, clock?: Pick<Clock, 'now'>) {
+    if (clock !== undefined && typeof clock?.now !== 'function')
+      throw new TypeError('Invalid clock');
+    this.#clock = clock ?? null;
+    this.#limits = limits(options);
+    this.#db = sqliteGuarded(() => new DatabaseSync(file));
     try {
-      safe(() => {
-        this.#db.exec('PRAGMA busy_timeout=0; PRAGMA synchronous=FULL; BEGIN IMMEDIATE;');
+      sqliteGuarded(() => this.#db.exec('PRAGMA busy_timeout=0; PRAGMA synchronous=FULL;'));
+      sqliteTransaction(this.#db, () => {
         const cap = this.#db
           .prepare(`PRAGMA max_page_count=${this.#limits.maxDatabasePages}`)
           .get();
         if (natural(cap?.max_page_count) > this.#limits.maxDatabasePages) throw new CapacityError();
         this.#db.exec(schema);
-        this.#db.exec('COMMIT');
       });
     } catch (error) {
       this.#db.close();
@@ -124,6 +162,7 @@ export class SqliteCommerceStore implements CommerceStore, EventReader {
     return context(input);
   }
   #now(): number {
+    if (this.#clock) return natural(this.#clock.now());
     return natural(
       this.#db.prepare("SELECT CAST(ROUND(unixepoch('subsec') * 1000) AS INTEGER) AS ms").get()?.ms,
     );
@@ -132,19 +171,24 @@ export class SqliteCommerceStore implements CommerceStore, EventReader {
     const r = this.#db
       .prepare('SELECT receipt FROM commerce_receipts WHERE tenant=? AND operation=? AND expires>?')
       .get(tenant, op, now);
-    return r ? parse<CommitReceipt>(r.receipt) : null;
+    return r ? storedReceipt(r.receipt, op) : null;
   }
   async load(input: Context, key: EntityKey, s: AbortSignal): Promise<Snapshot | null> {
-    return safe(() => {
+    return sqliteGuarded(() => {
       const { tenant } = this.#ctx(input, s);
+      const [kind, id] = keyTuple(key);
       const r = this.#db
-        .prepare('SELECT snapshot FROM commerce_entities WHERE tenant=? AND kind=? AND id=?')
-        .get(tenant, ...keyTuple(key));
-      return r ? parse<Snapshot>(r.snapshot) : null;
+        .prepare(
+          'SELECT version,snapshot FROM commerce_entities WHERE tenant=? AND kind=? AND id=?',
+        )
+        .get(tenant, kind, id);
+      return r ? storedSnapshot(r.snapshot, kind, id, r.version) : null;
     });
   }
   async receipt(input: Context, op: OperationKey, s: AbortSignal): Promise<CommitReceipt | null> {
-    return safe(() => this.#receipt(this.#ctx(input, s).tenant, operationKey(op), this.#now()));
+    return sqliteGuarded(() =>
+      this.#receipt(this.#ctx(input, s).tenant, operationKey(op), this.#now()),
+    );
   }
   async read(
     input: Context,
@@ -152,7 +196,7 @@ export class SqliteCommerceStore implements CommerceStore, EventReader {
     limit: number,
     s: AbortSignal,
   ): Promise<EventPage> {
-    return safe(() => {
+    return sqliteGuarded(() => {
       const { tenant } = this.#ctx(input, s);
       natural(limit, 1, this.#limits.page);
       const pos = cursor(after, tenant, '');
@@ -164,7 +208,7 @@ export class SqliteCommerceStore implements CommerceStore, EventReader {
         )
         .all(tenant, anchor, limit + (anchor ? 2 : 1));
       if (anchor) requireValid(rows.shift()?.sequence === anchor);
-      const items = rows.slice(0, limit).map((r) => parse<DomainEvent>(r.event));
+      const items = rows.slice(0, limit).map((r) => storedEvent(r.event, tenant, r.sequence));
       const checkpoint = items.length
         ? JSON.stringify([tenant, '', items[items.length - 1]!.sequence])
         : after;
@@ -172,7 +216,7 @@ export class SqliteCommerceStore implements CommerceStore, EventReader {
     });
   }
   async due(input: Context, query: DueQuery, s: AbortSignal): Promise<Page<EntityKey>> {
-    return safe(() => {
+    return sqliteGuarded(() => {
       const { tenant } = this.#ctx(input, s),
         queue = identifier(query.queue),
         limit = natural(query.limit ?? Math.min(50, this.#limits.page), 1, this.#limits.page),
@@ -199,11 +243,12 @@ export class SqliteCommerceStore implements CommerceStore, EventReader {
     });
   }
   async commit(input: Context, value: ChangeSet, s: AbortSignal): Promise<CommitReceipt> {
-    return safe(() => {
+    return sqliteGuarded(() => {
       const ctx = this.#ctx(input, s),
         l = this.#limits;
-      const change = JSON.parse(
-        encodeCanonicalJson(value, { bytes: l.commitBytes, items: l.items, depth: l.depth }),
+      const change = json(
+        // Depth applies to each stored value, as in the memory store; the change envelope adds 3.
+        encodeCanonicalJson(value, { bytes: l.commitBytes, items: l.items, depth: l.depth + 3 }),
       ) as ChangeSet;
       fields(change, [
         'operation',
@@ -216,16 +261,14 @@ export class SqliteCommerceStore implements CommerceStore, EventReader {
         'validFrom',
         'validUntil',
       ]);
-      record(change.result);
+      record(change.result, l.depth);
       const op = operationKey(change.operation);
       requireValid(typeof change.digest === 'string' && /^[a-f0-9]{64}$/.test(change.digest));
-      this.#db.exec('BEGIN IMMEDIATE');
-      try {
+      return sqliteTransaction(this.#db, () => {
         const now = this.#now(),
           prior = this.#receipt(ctx.tenant, op, now);
         if (prior) {
           if (prior.digest !== change.digest) throw new IdempotencyConflictError();
-          this.#db.exec('COMMIT');
           return prior;
         }
         validAt(change, now);
@@ -242,12 +285,8 @@ export class SqliteCommerceStore implements CommerceStore, EventReader {
           .run(ctx.tenant, op, natural(now + l.replayMs), JSON.stringify(receipt));
         checkAbort(s);
         validAt(change, this.#now());
-        this.#db.exec('COMMIT');
         return receipt;
-      } catch (error) {
-        if (this.#db.isTransaction) this.#db.exec('ROLLBACK');
-        throw error;
-      }
+      });
     });
   }
   #write(ctx: Context, c: ChangeSet, now: number): CommitReceipt {
@@ -273,7 +312,7 @@ export class SqliteCommerceStore implements CommerceStore, EventReader {
     );
     for (const w of boundedList(c.writes, l.entities)) {
       fields(w, ['key', 'schemaVersion', 'value']);
-      record(w.value);
+      record(w.value, l.depth);
       natural(w.schemaVersion, 1);
       const k = keyTuple(w.key),
         token = JSON.stringify(k),
@@ -295,7 +334,7 @@ export class SqliteCommerceStore implements CommerceStore, EventReader {
     const append = this.#db.prepare('INSERT INTO commerce_events VALUES (?,?,?)');
     for (const fact of boundedList(c.facts, l.facts)) {
       fields(fact, ['key', 'schemaVersion', 'type', 'payload']);
-      record(fact.payload);
+      record(fact.payload, l.depth);
       natural(fact.schemaVersion, 1);
       requireValid(typeof fact.type === 'string');
       identifier(fact.type.replaceAll('.', '_'));
@@ -341,8 +380,8 @@ export class SqliteCommerceStore implements CommerceStore, EventReader {
   }
   async close(s?: AbortSignal): Promise<void> {
     if (!this.#closed) {
-      safe(() => this.#db.close());
       this.#closed = true;
+      sqliteGuarded(() => this.#db.close());
     }
     if (s) checkAbort(s);
   }

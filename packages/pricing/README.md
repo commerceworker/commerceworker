@@ -20,7 +20,11 @@ try {
 
 The quote freezes its returned records and includes currency metadata, applied discounts, tax components, freight and provider revisions. Its input digest identifies the ordered commercial request. Its snapshot digest includes the calculated amounts and expiry. Reuse requires the same cart version and a live quote. The earliest provider deadline, promotion boundary or configured TTL controls expiry.
 
-MemoryPriceBook and testPricingProvider are available from `/testing`. The table selects the highest qualifying minimum quantity per line under a single price-book revision. The engine defaults to 100 merchandise lines, 32 promotions, 16 shipping offers, 8 tax components per line, a 5-second provider timeout and a 15-second quote timeout. Closing the engine aborts its work. Injected providers and the clock remain caller-owned.
+MemoryPriceBook and testPricingProvider are available from `/testing`. The table selects the highest qualifying minimum quantity per line under a single price-book revision. The engine defaults to 100 merchandise lines, 32 promotions, 16 shipping offers, 8 tax components per line, a 5-second provider timeout and a 15-second quote timeout.
+
+The engine checks every tax bucket against its stated rate before issuing a quote, using apportionTax from `@commerceworker/tax`. A provider amount may differ from the stated rate applied to its basis by at most `taxTolerance` minor units: per line for line-rounded buckets, per bucket for invoice-rounded ones. `taxTolerance` defaults to 1 and accepts 0 to 100. A response outside the tolerance is refused with `CommerceError('invalid')`.
+
+Malformed requests are refused with `CommerceError('invalid')`. Provider failures that are not a CommerceError are reported as `internal`. The engine selects the shipping offer whose ID equals the request's `service`, and passes the request tenant to resolveVariants so variants from another tenant are refused. Limit options have ceilings: `maxLines` 10000, `maxRules` 1000, `maxOffers` 1000, `maxComponents` 64 and `ttlMs` 31 days. Out-of-range options throw `RangeError`. Closing the engine aborts its work. Injected providers and the clock remain caller-owned.
 
 ### Performance baseline
 
@@ -32,4 +36,4 @@ Run `node examples/quotes/benchmark.ts` from the workspace root. The fixture use
 | 10 | 0.44 | 0.021 | 0.89 |
 | 100 | 1.86 | 0.065 | 5.07 |
 
-These are local Node 26.5.0 measurements. The main pricing entry measured 5.5 KiB minified and gzipped against its 12 KiB budget.
+These are local Node 26.5.0 measurements. The main pricing entry measured 7.0 KiB minified and gzipped against its 12 KiB budget.

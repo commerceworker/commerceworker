@@ -7,17 +7,33 @@ import {
   type Json,
   mergeMutations,
   runCommand,
+  TimedEventReader,
   TimedStore,
+  VersionConflictError,
   writeEntity,
 } from '@commerceworker/events';
 import {
   MemoryCommerceStore,
   MemoryEventReader,
+  type StoreFactory,
   testCommerceStore,
   testEventReader,
 } from '@commerceworker/events/testing';
-import { type Context, id } from '@commerceworker/util';
+import { CapacityError, CommerceError, type Context, id } from '@commerceworker/util';
 import { ManualClock } from '@commerceworker/util/testing';
+
+const memoryFactory: StoreFactory = async (_signal, limits) => {
+  const clock = new ManualClock();
+  const store = new MemoryCommerceStore(clock, limits);
+  return {
+    first: store,
+    second: store,
+    reader: new MemoryEventReader(store),
+    now: () => clock.now(),
+    advance: (ms) => clock.advance(ms),
+    close: (s) => store.close(s),
+  };
+};
 
 const signal = new AbortController().signal;
 const ctx: Context = { tenant: id('one'), correlation: id('corr') };
@@ -141,19 +157,57 @@ test('abort during receipt lookup skips replay and preparation', async () => {
   }
 });
 test('atomic store contract and detached audit pages', async () => {
+  await testCommerceStore(memoryFactory, signal);
   const store = new MemoryCommerceStore(new ManualClock());
   const reader = new MemoryEventReader(store);
-  await testCommerceStore(async () => ({ first: store, second: store, reader }), signal);
   const shop: Context = { tenant: id('shop'), correlation: id('test') };
+  await store.commit(shop, { ...change, facts: [change.facts[0]!, change.facts[0]!] }, signal);
   await testEventReader(reader, shop, signal);
   const page = await reader.read(shop, null, 1, signal);
-  const first = page.items[0]!;
-  Object.assign(first.payload, { quantity: 100 });
-  assert.equal((await reader.read(shop, null, 1, signal)).items[0]?.payload.quantity, 1);
   for (const token of [page.next, 'bad', 'x'.repeat(1025), '[]'])
-    await assert.rejects(reader.read(ctx, token, 1, signal));
+    await assert.rejects(reader.read(ctx, token, 1, signal), { code: 'invalid' });
   await store[Symbol.asyncDispose]();
   await assert.rejects(store.load(ctx, key, signal), { code: 'closed' });
+});
+
+test('the contract suite names the failed case', async () => {
+  const lenient: StoreFactory = async (s, limits) => {
+    const fixture = await memoryFactory(s, limits);
+    const store = fixture.first;
+    // A store whose load returns its internal object would fail the defensive-copy case.
+    const shared = new Map<string, unknown>();
+    const leaky = {
+      load: store.load.bind(store),
+      receipt: store.receipt.bind(store),
+      due: store.due.bind(store),
+      commit: store.commit.bind(store),
+    };
+    leaky.load = async (c, k, sig) => {
+      const id = JSON.stringify([c.tenant, k]);
+      if (!shared.has(id)) shared.set(id, await store.load(c, k, sig));
+      return shared.get(id) as never;
+    };
+    return { ...fixture, first: leaky };
+  };
+  await assert.rejects(testCommerceStore(lenient, signal), /defensive copies/);
+});
+
+test('the memory store honors an abort raised while a call is pending', async () => {
+  await using store = new MemoryCommerceStore(new ManualClock());
+  const calls: ((s: AbortSignal) => Promise<unknown>)[] = [
+    (s) => store.load(ctx, key, s),
+    (s) => store.receipt(ctx, change.operation, s),
+    (s) => store.due(ctx, { queue: 'work' }, s),
+    (s) => store.read(ctx, null, 1, s),
+    (s) => store.commit(ctx, change, s),
+  ];
+  for (const call of calls) {
+    const controller = new AbortController();
+    const pending = call(controller.signal);
+    controller.abort();
+    await assert.rejects(pending, { code: 'aborted' });
+  }
+  assert.equal(await store.receipt(ctx, change.operation, signal), null);
 });
 test('failed local decisions leave state, receipts, due markers and events intact', async () => {
   const store = new MemoryCommerceStore(new ManualClock(), { entities: 2 });
@@ -182,8 +236,8 @@ test('failed local decisions leave state, receipts, due markers and events intac
     { factBytes: 1 },
     { snapshotBytes: 1 },
     { tenantRecords: 1 },
-    { records: 1 },
-    { bytes: 10 },
+    { records: 1, tenantRecords: 1 },
+    { bytes: 600, commitBytes: 600, snapshotBytes: 600, factBytes: 600 },
   ]) {
     const limited = new MemoryCommerceStore(new ManualClock(), limits);
     await assert.rejects(limited.commit(ctx, change, signal), { code: 'capacity' });
@@ -301,30 +355,94 @@ test('reject undeclared envelope fields and nonobject business payloads', async 
 });
 
 test('timed clients pass the store contract and redact adapter errors', async () => {
+  await testCommerceStore(async (_s, limits) => {
+    const clock = new ManualClock();
+    const store = new MemoryCommerceStore(clock, limits);
+    const first = new TimedStore(store, clock),
+      second = new TimedStore(store, clock),
+      reader = new TimedEventReader(store, clock);
+    return {
+      first,
+      second,
+      reader,
+      now: () => clock.now(),
+      advance: (ms) => clock.advance(ms),
+      close: async (s) => {
+        await Promise.all([first.close(s), second.close(s), reader.close(s), store.close(s)]);
+      },
+    };
+  }, signal);
   const clock = new ManualClock();
   const store = new MemoryCommerceStore(clock);
-  const first = new TimedStore(store, clock),
-    second = new TimedStore(store, clock);
-  await testCommerceStore(async () => ({ first, second, reader: store }), signal);
-  await first[Symbol.asyncDispose]();
-  await assert.rejects(first.load(ctx, key, signal), { code: 'closed' });
+  const secret = () => {
+    throw Error('secret');
+  };
   const broken = new TimedStore(
+    { load: secret, commit: secret, receipt: secret, due: secret } as unknown as CommerceStore,
+    clock,
+  );
+  const redacted = (code: string) => (e: unknown) =>
+    e instanceof CommerceError &&
+    e.code === code &&
+    e.message === code &&
+    !JSON.stringify([e.cause, String(e.cause)]).includes('secret');
+  await assert.rejects(broken.load(ctx, key, signal), redacted('internal'));
+  await assert.rejects(broken.receipt(ctx, change.operation, signal), redacted('internal'));
+  await assert.rejects(broken.due(ctx, { queue: 'work' }, signal), redacted('internal'));
+  // A commit that failed in an unknown way may have been applied: callers must reconcile.
+  await assert.rejects(broken.commit(ctx, change, signal), redacted('timeout'));
+  await broken.close();
+  const classes = [new VersionConflictError(), new CapacityError(), new CommerceError('transient')];
+  for (const error of classes) {
+    const failing = new TimedStore(
+      {
+        load: store.load.bind(store),
+        receipt: store.receipt.bind(store),
+        due: store.due.bind(store),
+        commit: async () => Promise.reject(error),
+      },
+      clock,
+    );
+    await assert.rejects(failing.commit(ctx, change, signal), (e: unknown) =>
+      error instanceof CommerceError && error.code === 'transient'
+        ? e instanceof CommerceError && e.code === 'transient' && e !== error
+        : e === error,
+    );
+    await failing.close();
+  }
+  await store.close();
+});
+
+test('timed event reader bounds waits, redacts failures and closes', async () => {
+  const clock = new ManualClock();
+  await using store = new MemoryCommerceStore(clock);
+  await store.commit(ctx, change, signal);
+  await using reader = new TimedEventReader(store, clock, 50);
+  assert.equal((await reader.read(ctx, null, 1, signal)).items.length, 1);
+  await assert.rejects(reader.read(ctx, null, 1, AbortSignal.abort()), { code: 'aborted' });
+  await assert.rejects(reader.read(ctx, 'forged', 1, signal), { code: 'invalid' });
+  const broken = new TimedEventReader(
     {
-      load: async () => {
+      read: async () => {
         throw Error('secret');
       },
-      commit: store.commit.bind(store),
-      receipt: store.receipt.bind(store),
-      due: store.due.bind(store),
     },
     clock,
   );
   await assert.rejects(
-    broken.load(ctx, key, signal),
-    (e) => e instanceof Error && e.message === 'invalid' && !String(e.cause).includes('secret'),
+    broken.read(ctx, null, 1, signal),
+    (e) =>
+      e instanceof CommerceError && e.code === 'internal' && !String(e.message).includes('secret'),
   );
-  await second.close();
-  await broken.close();
+  const stalled = new TimedEventReader({ read: () => new Promise(() => {}) }, clock, 50);
+  const pending = stalled.read(ctx, null, 1, signal);
+  await Promise.resolve();
+  await Promise.resolve();
+  clock.advance(50);
+  await assert.rejects(pending, { code: 'timeout' });
+  await stalled.close();
+  await assert.rejects(stalled.read(ctx, null, 1, signal), { code: 'closed' });
+  assert.throws(() => new TimedEventReader({} as never, clock), TypeError);
 });
 
 test('event reader rejects impossible checkpoints and resumes from the last committed event', async () => {
@@ -387,4 +505,211 @@ test('receipt expiry must fit in a safe integer before any state is published', 
   assert.equal(await store.receipt(ctx, change.operation, signal), null);
   assert.deepEqual((await store.read(ctx, null, 1, signal)).items, []);
   assert.deepEqual((await store.due(ctx, { queue: 'work' }, signal)).items, []);
+});
+
+test('canonical JSON rejects prototype keys', async () => {
+  for (const key of ['__proto__', 'constructor', 'prototype']) {
+    const value = JSON.parse(`{"a":{"${key}":{"x":1}}}`) as Json;
+    await assert.rejects(commandDigest(value, signal), { code: 'invalid' });
+    await using store = new MemoryCommerceStore(new ManualClock());
+    await assert.rejects(
+      store.commit(
+        ctx,
+        { ...change, writes: [{ ...change.writes[0]!, value: value as never }] },
+        signal,
+      ),
+      { code: 'invalid' },
+    );
+  }
+});
+
+test('each write value and fact payload gets the full depth budget', async () => {
+  const nest = (depth: number) => {
+    let value: Record<string, unknown> = { leaf: 1 };
+    for (let i = 1; i < depth; i++) value = { n: value };
+    return value as never;
+  };
+  await using store = new MemoryCommerceStore(new ManualClock(), { depth: 4 });
+  const deep = {
+    ...change,
+    writes: [{ ...change.writes[0]!, value: nest(4) }],
+    facts: [{ ...change.facts[0]!, payload: nest(4) }],
+    result: nest(4),
+  };
+  await store.commit(ctx, deep, signal);
+  for (const patch of [
+    { writes: [{ ...change.writes[0]!, value: nest(5) }] },
+    { facts: [{ ...change.facts[0]!, payload: nest(5) }] },
+    { result: nest(5) },
+  ])
+    await assert.rejects(
+      store.commit(
+        ctx,
+        {
+          ...deep,
+          ...patch,
+          operation: { ...change.operation, key: id('deeper') },
+          guards: [{ key, expected: 1 }],
+        },
+        signal,
+      ),
+      { code: 'capacity' },
+    );
+});
+
+test('runtime input errors are CommerceErrors with stable codes', async () => {
+  await using store = new MemoryCommerceStore(new ManualClock(), { page: 5 });
+  const bad = { kind: 'cart', id: 'a/b' };
+  await assert.rejects(store.load(ctx, bad, signal), { code: 'invalid' });
+  await assert.rejects(store.read(ctx, null, 6, signal), { code: 'invalid' });
+  await assert.rejects(store.read(ctx, null, 0, signal), { code: 'invalid' });
+  await assert.rejects(store.due(ctx, { queue: 'work', limit: 6 }, signal), { code: 'invalid' });
+  await assert.rejects(store.due(ctx, { queue: 'a b' }, signal), { code: 'invalid' });
+  await assert.rejects(store.load({ tenant: '' } as unknown as Context, key, signal), {
+    code: 'invalid',
+  });
+  for (const patch of [
+    { guards: [{ key, expected: -1 }] },
+    { writes: [{ ...change.writes[0]!, schemaVersion: 0 }] },
+    { facts: [{ ...change.facts[0]!, type: 'bad type' }] },
+    { facts: [{ ...change.facts[0]!, schemaVersion: 1.5 }] },
+    { due: [{ key, queue: 'work', dueAt: -1 }] },
+    { validFrom: -1 },
+    { validUntil: 0.5 },
+    { operation: { ...change.operation, namespace: 'bad/ns' } },
+  ])
+    await assert.rejects(
+      store.commit(ctx, { ...change, ...patch } as ChangeSet, signal),
+      (e: unknown) => e instanceof CommerceError && e.code === 'invalid',
+    );
+});
+
+test('store limits reject unknown keys, out-of-range values and incoherent combinations', () => {
+  const clock = new ManualClock();
+  for (const limits of [
+    { unknown: 1 },
+    { page: 0 },
+    { page: 1001 },
+    { depth: 65 },
+    { records: 10, tenantRecords: 20 },
+    { bytes: 100 },
+    { snapshotBytes: 2 * 1048576 },
+    { factBytes: 2 * 1048576 },
+    { items: 100 },
+    { facts: 70000, items: 65536 },
+  ])
+    assert.throws(() => new MemoryCommerceStore(clock, limits as never), RangeError);
+  assert.throws(() => new MemoryCommerceStore(clock, null as never), TypeError);
+  new MemoryCommerceStore(clock, { records: 10, tenantRecords: 10, page: 1000 });
+});
+
+test('a full store sweeps expired receipts from other tenants before refusing', async () => {
+  const clock = new ManualClock();
+  // A commit without a due entry stores 3 records: snapshot, event and receipt. With one, 4.
+  await using store = new MemoryCommerceStore(clock, {
+    records: 8,
+    tenantRecords: 8,
+    replayMs: 10,
+    sweep: 1,
+  });
+  const others = [id<'tenant'>('t1'), id<'tenant'>('t2')].map((tenant) => ({ ...ctx, tenant }));
+  await store.commit(others[0]!, { ...change, due: [] }, signal);
+  await store.commit(others[1]!, { ...change, due: [] }, signal);
+  await assert.rejects(store.commit(ctx, change, signal), { code: 'capacity' });
+  clock.advance(10);
+  // Each sweep removes at most one expired receipt: 6 - 1 + 4 > 8 still refuses.
+  await assert.rejects(store.commit(ctx, change, signal), { code: 'capacity' });
+  // The next sweep removes the other one: 5 - 1 + 4 = 8 fits.
+  await store.commit(ctx, change, signal);
+  assert.equal(await store.receipt(others[1]!, change.operation, signal), null);
+  assert.ok(await store.load(others[0]!, key, signal));
+  assert.equal(await store.receipt(others[0]!, change.operation, signal), null);
+});
+
+test('malformed command keys and targets refuse as invalid, not TypeError', async () => {
+  const { checkedCommand } = await import('@commerceworker/events');
+  const ctx = { tenant: 't', correlation: 'c' };
+  for (const key of ['bad key', '', 'x'.repeat(129)])
+    assert.throws(() => checkedCommand({ ctx, key, expected: 0 } as never), { code: 'invalid' });
+});
+
+test('deferDue backs an item off, doubles the delay, then parks it', async () => {
+  const { deferDue, writeEntity } = await import('@commerceworker/events');
+  const clock = new ManualClock();
+  await using store = new MemoryCommerceStore(clock);
+  const shop: Context = { tenant: id('shop'), correlation: id('test') };
+  const target = { kind: 'job', id: 'j1' };
+  const settled = (value: unknown) => (value as { state?: unknown }).state === 'done';
+  await runCommand(
+    store,
+    { ctx: shop, key: id('save'), expected: 0 },
+    target,
+    { state: 'open' },
+    async () => ({
+      result: { state: 'open' },
+      change: {
+        ...writeEntity(shop, target, 0, { state: 'open' }, 'job.saved', {}),
+        due: [{ queue: 'jobs', key: target, dueAt: 0 }],
+      },
+    }),
+    (v) => v,
+    signal,
+  );
+  const policy = { maxFailures: 3, backoffMs: 100 };
+  const due = async () => (await store.due(shop, { queue: 'jobs' }, signal)).items;
+  const defer = (now: number, s = signal) =>
+    deferDue(store, shop, target, 'jobs', 'internal', now, policy, settled, s);
+  await defer(0);
+  clock.advance(99);
+  assert.deepEqual(await due(), []);
+  clock.advance(1);
+  assert.deepEqual(await due(), [target]);
+  await defer(100);
+  clock.advance(199);
+  assert.deepEqual(await due(), []);
+  clock.advance(1);
+  assert.deepEqual(await due(), [target]);
+  await defer(300);
+  clock.advance(86_400_000);
+  assert.deepEqual(await due(), []);
+  const record = await store.load(shop, { kind: 'job_expiry_failure', id: 'j1' }, signal);
+  assert.equal((record?.value as { parked?: boolean } | undefined)?.parked, true);
+  await assert.rejects(defer(0, AbortSignal.abort()), { code: 'aborted' });
+});
+
+test('deferDue drops the due entry when a concurrent command already settled the item', async () => {
+  const { deferDue, writeEntity } = await import('@commerceworker/events');
+  const clock = new ManualClock();
+  await using store = new MemoryCommerceStore(clock);
+  const shop: Context = { tenant: id('shop'), correlation: id('test') };
+  const target = { kind: 'job', id: 'j2' };
+  await runCommand(
+    store,
+    { ctx: shop, key: id('save'), expected: 0 },
+    target,
+    { state: 'done' },
+    async () => ({
+      result: { state: 'done' },
+      change: {
+        ...writeEntity(shop, target, 0, { state: 'done' }, 'job.saved', {}),
+        due: [{ queue: 'jobs', key: target, dueAt: 0 }],
+      },
+    }),
+    (v) => v,
+    signal,
+  );
+  const settled = (value: unknown) => (value as { state?: unknown }).state === 'done';
+  await deferDue(
+    store,
+    shop,
+    target,
+    'jobs',
+    'transient',
+    0,
+    { maxFailures: 3, backoffMs: 100 },
+    settled,
+    signal,
+  );
+  clock.advance(86_400_000);
+  assert.deepEqual((await store.due(shop, { queue: 'jobs' }, signal)).items, []);
 });

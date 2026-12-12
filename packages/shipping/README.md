@@ -12,4 +12,6 @@ const offer = selectOffer([{ id: 'ground', tenant: id('shop'), zone: 'west', rev
 if (offer.charge.minor !== 599n) throw Error('Unexpected freight')
 ```
 
-MemoryShippingTable and testShippingProvider are available from `/testing`. The table matches tenant, currency, zone, service and validity time.
+selectOffer returns the validated offer with the given ID while `at` is before its `expiresAt`. A malformed, duplicate, unknown or expired offer throws `CommerceError('invalid')`. A response with more than `limit` offers (default 16) throws `CapacityError`. validateShipment refuses malformed requests with `CommerceError('invalid')`.
+
+MemoryShippingTable and testShippingProvider are available from `/testing`. Each fixture row is a `ShippingRate`: an offer plus an optional `service`, which defaults to the offer ID, so one service can have several offers. The table matches tenant, currency, zone, service and validity time and returns the matching offers ordered by offer ID. More matches than its `offers` limit (default 16) throw `CapacityError`.

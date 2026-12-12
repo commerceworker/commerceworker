@@ -1,6 +1,6 @@
 import { CapacityError } from './capacity-error.ts';
 import { CommerceError } from './commerce-error.ts';
-import { type Context, id, integer } from './contracts.ts';
+import { type Context, type Id, integer, isIdentifier } from './contracts.ts';
 
 export function requireValid(condition: unknown): asserts condition {
   if (!condition) throw new CommerceError('invalid');
@@ -11,8 +11,13 @@ export function boundedList<T>(values: readonly T[], max: number): readonly T[] 
   for (let i = 0; i < values.length; i++) requireValid(Object.hasOwn(values, i));
   return values;
 }
+/** Validates caller-supplied context. Malformed input throws `CommerceError('invalid')`. */
 export function context(ctx: Context): Context {
-  return { tenant: id(ctx.tenant), correlation: id(ctx.correlation) };
+  requireValid(ctx !== null && typeof ctx === 'object');
+  return {
+    tenant: identifier(ctx.tenant) as Id<'tenant'>,
+    correlation: identifier(ctx.correlation) as Id<'correlation'>,
+  };
 }
 export function uniqueIndex<T>(
   values: readonly T[],
@@ -21,7 +26,7 @@ export function uniqueIndex<T>(
 ): Map<string, T> {
   const result = new Map<string, T>();
   for (const value of boundedList(values, max)) {
-    const k = id(key(value));
+    const k = identifier(key(value));
     requireValid(!result.has(k));
     result.set(k, value);
   }
@@ -37,14 +42,18 @@ export function fields(
       typeof value === 'object' &&
       (Object.getPrototypeOf(value) === Object.prototype || Object.getPrototypeOf(value) === null),
   );
-  for (const key in value) {
+  // Own keys, including non-enumerable and symbol keys, so nothing bypasses the allowlist.
+  for (const key of Reflect.ownKeys(value)) {
     const property = Object.getOwnPropertyDescriptor(value, key);
-    requireValid(allowed.includes(key) && property && 'value' in property);
+    requireValid(
+      typeof key === 'string' && allowed.includes(key) && property && 'value' in property,
+    );
   }
 }
+/** Validates an untrusted identifier. Throws `CommerceError('invalid')`, never TypeError. */
 export function identifier(value: unknown): string {
-  requireValid(typeof value === 'string');
-  return id(value);
+  requireValid(isIdentifier(value));
+  return value;
 }
 export function natural(value: unknown, min = 0, max: number = Number.MAX_SAFE_INTEGER): number {
   requireValid(

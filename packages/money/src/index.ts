@@ -1,4 +1,12 @@
-import { boundedList, CapacityError, CommerceError, id, integer } from '@commerceworker/util';
+import {
+  boundedList,
+  CapacityError,
+  CommerceError,
+  fields,
+  identifier,
+  natural,
+  requireValid,
+} from '@commerceworker/util';
 import { exponents } from './currencies.ts';
 import { CurrencyMismatchError } from './currency-mismatch-error.ts';
 
@@ -27,10 +35,35 @@ export interface MoneyLimits {
   readonly maxShares?: number;
 }
 
-function bound(n: bigint, digits: number): bigint {
-  const limit = 10n ** BigInt(integer(digits, 1, 1024));
-  if (typeof n !== 'bigint' || n <= -limit || n >= limit) throw new CapacityError();
+const limitKeys = ['digits', 'rateDigits', 'maxShares'] as const;
+/** Reads one limit from caller-supplied limits. A malformed value is `CommerceError('invalid')`. */
+function limit(
+  limits: MoneyLimits | undefined,
+  key: (typeof limitKeys)[number],
+  fallback: number,
+  max: number,
+): number {
+  if (limits === undefined) return fallback;
+  fields(limits, limitKeys);
+  const value = limits[key];
+  return value === undefined ? fallback : natural(value, 1, max);
+}
+function digitsOf(limits: MoneyLimits | undefined): number {
+  return limit(limits, 'digits', 24, 1024);
+}
+function rateDigitsOf(limits: MoneyLimits | undefined): number {
+  return limit(limits, 'rateDigits', 18, 1024);
+}
+function bound(n: unknown, digits: number): bigint {
+  requireValid(typeof n === 'bigint');
+  const limit = 10n ** BigInt(digits);
+  if (n <= -limit || n >= limit) throw new CapacityError();
   return n;
+}
+/** Reads an in-memory amount once. Anything but an object is `CommerceError('invalid')`. */
+function read(value: Money): { currency: unknown; minor: unknown } {
+  requireValid(value !== null && typeof value === 'object');
+  return { currency: value.currency, minor: value.minor };
 }
 export function currency(code: string): Currency {
   if (typeof code !== 'string' || !Object.hasOwn(exponents, code))
@@ -41,11 +74,11 @@ export function minorDigits(code: Currency): number {
   return exponents[currency(code)]!;
 }
 export function money(minor: bigint, code: Currency, limits?: MoneyLimits): Money {
-  return { currency: currency(code), minor: bound(minor, limits?.digits ?? 24) };
+  return { currency: currency(code), minor: bound(minor, digitsOf(limits)) };
 }
 export function parseMoney(decimal: string, code: Currency, limits?: MoneyLimits): Money {
   const scale = minorDigits(code);
-  const digits = integer(limits?.digits ?? 24, 1, 1024);
+  const digits = digitsOf(limits);
   if (
     typeof decimal !== 'string' ||
     decimal.length > digits + scale + 2 ||
@@ -57,29 +90,39 @@ export function parseMoney(decimal: string, code: Currency, limits?: MoneyLimits
   return money(BigInt(whole + frac.padEnd(scale, '0')), code, limits);
 }
 export function encodeMoney(value: Money, limits?: MoneyLimits): WireMoney {
-  const m = money(value.minor, value.currency, limits);
+  const { currency: code, minor } = read(value);
+  const m = money(minor as bigint, code as Currency, limits);
   return { currency: m.currency, minor: String(m.minor) };
 }
+/** Decodes a wire amount. Only a plain object with exactly `currency` and `minor` is accepted. */
 export function decodeMoney(value: WireMoney, limits?: MoneyLimits): Money {
-  const digits = integer(limits?.digits ?? 24, 1, 1024);
-  const minor = value?.minor;
-  if (typeof minor !== 'string' || minor.length > digits + 1 || !/^(0|-?[1-9][0-9]*)$/.test(minor))
+  fields(value, ['currency', 'minor']);
+  const digits = digitsOf(limits);
+  const { currency: code, minor } = value;
+  if (
+    typeof code !== 'string' ||
+    typeof minor !== 'string' ||
+    minor.length > digits + 1 ||
+    !/^(0|-?[1-9][0-9]*)$/.test(minor)
+  )
     throw new CommerceError('invalid');
-  return money(BigInt(minor), currency(value.currency), limits);
+  return money(BigInt(minor), currency(code), limits);
 }
 export function add(a: Money, b: Money, limits?: MoneyLimits): Money {
-  const code = a.currency;
-  const otherCode = b.currency;
-  if (code !== otherCode) throw new CurrencyMismatchError();
+  const left = read(a);
+  const right = read(b);
+  const code = left.currency as Currency;
+  if (code !== right.currency) throw new CurrencyMismatchError();
   return money(
-    money(a.minor, code, limits).minor + money(b.minor, otherCode, limits).minor,
+    money(left.minor as bigint, code, limits).minor +
+      money(right.minor as bigint, code, limits).minor,
     code,
     limits,
   );
 }
 export function roundRatio(n: bigint, d: bigint, mode: Rounding, limits?: MoneyLimits): bigint {
-  bound(n, (limits?.digits ?? 24) + (limits?.rateDigits ?? 18));
-  bound(d, limits?.rateDigits ?? 18);
+  bound(n, digitsOf(limits) + rateDigitsOf(limits));
+  bound(d, rateDigitsOf(limits));
   if (d <= 0n) throw new CommerceError('invalid');
   const q = n / d,
     r = n % d,
@@ -105,14 +148,21 @@ export function allocate(
   shares: readonly WeightedShare[],
   limits?: MoneyLimits,
 ): readonly LineAmount[] {
-  const { minor, currency: code } = money(total.minor, total.currency, limits);
-  const count = boundedList(shares, limits?.maxShares ?? 100).length;
+  const amount = read(total);
+  const { minor, currency: code } = money(
+    amount.minor as bigint,
+    amount.currency as Currency,
+    limits,
+  );
+  const digits = digitsOf(limits);
+  const count = boundedList(shares, limit(limits, 'maxShares', 100, 100000)).length;
   const weights = new Map<string, bigint>();
   let basis = 0n;
   for (let i = 0; i < count; i++) {
-    const share = shares[i]!;
-    const key = id(share.id);
-    const weight = bound(share.weight, limits?.digits ?? 24);
+    const share: unknown = shares[i];
+    requireValid(share !== null && typeof share === 'object');
+    const key = identifier((share as WeightedShare).id);
+    const weight = bound((share as WeightedShare).weight, digits);
     if (weights.has(key) || weight < 0n) throw new CommerceError('invalid');
     weights.set(key, weight);
     basis += weight;
@@ -139,8 +189,10 @@ export function allocate(
 export { CurrencyMismatchError } from './currency-mismatch-error.ts';
 
 export function nonnegative(value: Money, expected: Currency): Money {
-  if (value.currency !== expected) throw new CurrencyMismatchError();
-  const result = money(value.minor, expected);
+  const amount = read(value);
+  const code = currency(expected);
+  if (amount.currency !== code) throw new CurrencyMismatchError();
+  const result = money(amount.minor as bigint, code);
   if (result.minor < 0n) throw new CommerceError('invalid');
   return result;
 }

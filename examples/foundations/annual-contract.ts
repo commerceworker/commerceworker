@@ -7,7 +7,7 @@ import {
   writeEntity,
 } from '@commerceworker/events';
 import { currency, parseMoney } from '@commerceworker/money';
-import { type Context, context, id, requireValid } from '@commerceworker/util';
+import { type Context, context, fields, id, identifier, requireValid } from '@commerceworker/util';
 
 const roles = ['ciso', 'compliance', 'procurement'] as const;
 type Role = (typeof roles)[number];
@@ -17,11 +17,14 @@ interface AnnualTerms {
   readonly annualUsd: string;
 }
 function annualTerms(input: AnnualTerms) {
-  const amount = parseMoney(input.annualUsd, currency('USD'));
+  fields(input, ['contract', 'revision', 'annualUsd']);
+  const { contract, revision, annualUsd } = input;
+  requireValid(typeof annualUsd === 'string');
+  const amount = parseMoney(annualUsd, currency('USD'));
   requireValid(amount.minor > 0n);
   return {
-    contract: id(input.contract),
-    revision: id(input.revision),
+    contract: identifier(contract),
+    revision: identifier(revision),
     currency: amount.currency,
     minor: String(amount.minor),
   };
@@ -43,14 +46,15 @@ export async function recordDecision(
 ): Promise<void> {
   const cmd = checkedCommand(command);
   const terms = annualTerms(input);
-  const { role, approved } = decision;
-  requireValid(roles.includes(role) && typeof approved === 'boolean');
+  fields(decision, ['role', 'approved', 'reviewer', 'evidence']);
+  const { role, approved, reviewer, evidence } = decision;
+  requireValid(roles.includes(role as Role) && typeof approved === 'boolean');
   const value = {
     ...terms,
-    role,
+    role: role as Role,
     approved,
-    reviewer: id(decision.reviewer),
-    evidence: id(decision.evidence),
+    reviewer: identifier(reviewer),
+    evidence: identifier(evidence),
   };
   const key = approvalKey(terms.contract, role);
   await runCommand(
@@ -83,19 +87,19 @@ export async function bookSignedContract(
 ): Promise<void> {
   const ctx = context(scope);
   const terms = annualTerms(input);
-  const value = { ...terms, signature: id(signatureRef) };
+  const value = { ...terms, signature: identifier(signatureRef) };
   const key = bookingKey(terms.contract);
   await runCommand(
     store,
     { ctx, key: id('book'), expected: 0 },
     key,
     value,
-    async () => {
+    async (active) => {
       const change = writeEntity(ctx, key, 0, value, 'annual_contract.booked', value);
       const guards = [...change.guards];
       for (const role of roles) {
         const approval = approvalKey(terms.contract, role);
-        const row = await store.load(ctx, approval, signal);
+        const row = await store.load(ctx, approval, active);
         const expected = checkedVersion(row, approval);
         requireValid(
           row &&

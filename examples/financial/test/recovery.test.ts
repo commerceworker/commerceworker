@@ -1,13 +1,16 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import type { CommerceStore } from '@commerceworker/events';
+import { type CommerceStore, commandDigest, writeEntity } from '@commerceworker/events';
 import { MemoryCommerceStore } from '@commerceworker/events/testing';
+import { currency, money } from '@commerceworker/money';
+import { PaymentService } from '@commerceworker/payment';
+import { MemoryPaymentProcessor } from '@commerceworker/payment/testing';
 import { signedBytes, WebhookVerifier } from '@commerceworker/security';
 import { MemoryWebhookKeys } from '@commerceworker/security/testing';
 import { id } from '@commerceworker/util';
 import { ManualClock } from '@commerceworker/util/testing';
 import { recoverCharge } from '../recover-charge.ts';
-import { acceptDelivery } from '../webhook.ts';
+import { acceptDelivery, processDelivery } from '../webhook.ts';
 
 test('lost processor reply, restart, key rotation and duplicate delivery produce one authorization', async () => {
   await recoverCharge(new AbortController().signal);
@@ -72,4 +75,77 @@ test('a delayed webhook accept recovers the durable winner after its command rec
     ['delivery.accepted', 'delivery.accepted'],
   );
   assert.equal((await store.due(ctx, { queue: 'financial_webhooks' }, signal)).items.length, 2);
+});
+
+test('an expiry notification remains due through a processor outage and settles once on retry', async () => {
+  const s = new AbortController().signal;
+  const ctx = { tenant: id<'tenant'>('shop'), correlation: id<'correlation'>('delivery') };
+  await using clock = new ManualClock();
+  await using store = new MemoryCommerceStore(clock);
+  await using processor = new MemoryPaymentProcessor(clock);
+  await using initial = new PaymentService(store, processor, clock);
+  const amount = money(12n, currency('USD'));
+  const attempt = await initial.execute(
+    { ctx, key: id('authorize'), expected: 0 },
+    {
+      kind: 'authorize',
+      paymentId: 'order',
+      account: 'merchant',
+      method: { tenant: ctx.tenant, account: 'merchant', vaultId: 'vm_fixture' },
+      amount,
+      components: [{ id: 'line', amount, units: 1 }],
+    },
+    s,
+  );
+  const key = { kind: 'financial_delivery', id: 'job' };
+  const { tenant, ...change } = writeEntity(
+    ctx,
+    key,
+    0,
+    { tenant: ctx.tenant, account: 'merchant', state: 'pending', attemptId: attempt.attemptId },
+    'delivery.accepted',
+    {},
+  );
+  const queue = 'financial_webhooks';
+  await store.commit(
+    ctx,
+    {
+      ...change,
+      operation: { namespace: 'financial_delivery', target: key, key: id('accept') },
+      due: [{ queue, key, dueAt: 0 }],
+      digest: await commandDigest([tenant, key.id], s),
+      result: { jobId: key.id },
+    },
+    s,
+  );
+  let observation: 'offline' | 'unknown' | 'expired' = 'offline';
+  await using worker = new PaymentService(
+    store,
+    {
+      retentionMs: processor.retentionMs,
+      submit: processor.submit.bind(processor),
+      lookup: async (input, signal) => {
+        if (observation === 'offline') throw Error('offline');
+        if (observation === 'unknown') return { ...input, status: 'unknown' };
+        const reply = await processor.lookup(input, signal);
+        return { ...reply, status: 'expired' };
+      },
+    },
+    clock,
+  );
+  for (const failure of ['offline', 'unknown'] as const) {
+    observation = failure;
+    await assert.rejects(processDelivery(store, worker, ctx, key.id, s), { code: 'transient' });
+    assert.equal((await store.load(ctx, key, s))?.value.state, 'pending');
+    assert.deepEqual((await store.due(ctx, { queue }, s)).items, [key]);
+  }
+  observation = 'expired';
+  await processDelivery(store, worker, ctx, key.id, s);
+  await processDelivery(store, worker, ctx, key.id, s);
+  assert.equal((await worker.load(ctx, 'order', s))?.state, 'expired');
+  assert.equal((await store.load(ctx, key, s))?.value.state, 'done');
+  assert.deepEqual((await store.due(ctx, { queue }, s)).items, []);
+  const events = (await store.read(ctx, null, 100, s)).items;
+  assert.equal(events.filter((e) => e.type === 'payment.authorization_expired').length, 1);
+  assert.equal(events.filter((e) => e.type === 'delivery.processed').length, 1);
 });

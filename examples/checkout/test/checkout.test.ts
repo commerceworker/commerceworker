@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { CartService } from '@commerceworker/cart';
-import type { CheckoutCommand } from '@commerceworker/checkout';
+import { type CheckoutCommand, CheckoutService } from '@commerceworker/checkout';
 import type { ChangeSet, CommerceStore, JsonObject } from '@commerceworker/events';
 import { MemoryCommerceStore } from '@commerceworker/events/testing';
-import type { AttemptLookup, PaymentProvider } from '@commerceworker/payment';
+import { OrderService } from '@commerceworker/order';
+import { type AttemptLookup, type PaymentProvider, PaymentService } from '@commerceworker/payment';
 import { MemoryPaymentProcessor } from '@commerceworker/payment/testing';
 import { type QuoteRequest, quoteDigest } from '@commerceworker/pricing';
 import { id } from '@commerceworker/util';
@@ -12,7 +13,11 @@ import { basket } from '../../quotes/basket.ts';
 import { acceptPurchase, checkoutServices, purchase } from '../purchase.ts';
 
 const s = new AbortController().signal;
-async function fixture(mode: 'approve' | 'decline' | 'challenge' = 'approve', digital = false) {
+async function fixture(
+  mode: 'approve' | 'decline' | 'challenge' = 'approve',
+  digital = false,
+  count = 1,
+) {
   const { options, request } = basket(1),
     { clock } = options,
     { ctx } = request,
@@ -83,11 +88,15 @@ async function fixture(mode: 'approve' | 'decline' | 'challenge' = 'approve', di
     'cart',
     {
       kind: 'edit',
-      edits: [{ kind: 'add', quantity: 1, variantId: digital ? 'download' : 'book' }],
+      edits: Array.from({ length: count }, () => ({
+        kind: 'add' as const,
+        quantity: 1,
+        variantId: digital ? 'download' : 'book',
+      })),
     },
     s,
   );
-  if (!digital) await inventory.adjust(c('seed', 0), { location: 'west', sku: 'SKU' }, 1, s);
+  if (!digital) await inventory.adjust(c('seed', 0), { location: 'west', sku: 'SKU' }, count, s);
   const req: QuoteRequest = {
     ...request,
     lines: current.lines,
@@ -112,7 +121,9 @@ async function fixture(mode: 'approve' | 'decline' | 'challenge' = 'approve', di
   const accept = (digest: string): CheckoutCommand => ({
     kind: 'accept',
     digest,
-    allocations: digital ? [] : [{ lineId: '1', location: 'west', quantity: 1 }],
+    allocations: digital
+      ? []
+      : current.lines.map((line) => ({ lineId: line.id, location: 'west', quantity: 1 })),
     method: digital ? null : { account: 'merchant', tenant: ctx.tenant, vaultId: 'vm_PRIVATE' },
   });
   async function start(api = services.checkout) {
@@ -151,6 +162,11 @@ async function fixture(mode: 'approve' | 'decline' | 'challenge' = 'approve', di
     isOffline: () => offline,
   };
 }
+type Fixture = Awaited<ReturnType<typeof fixture>>;
+function dependencies(f: Fixture) {
+  const { quotes, payments, inventory, orders, clock } = f;
+  return { store: f.db, quotes, payments, inventory, orders, clock };
+}
 test('packed checkout example and zero-value digital order', async () => {
   const { options, request } = basket(1);
   await purchase(options, request, s);
@@ -161,55 +177,118 @@ test('packed checkout example and zero-value digital order', async () => {
   assert.equal(f.calls(), 0);
   assert.equal((await f.orders.history(f.ctx, 'purchase', s))?.totals.payable, '0');
 });
-test('crash before and after each paid checkout commit, then replay on fresh services', async () => {
-  // create, quote, accept, processor outcome, placement
-  for (const after of [false, true])
-    for (let boundary = 1; boundary <= 5; boundary++) {
-      const f = await fixture();
-      f.crash(boundary, after);
-      await assert.rejects(
-        (async () => {
-          await f.start();
-          await f.checkout.resume(f.ctx, 'purchase', s);
-        })(),
-      );
-      assert.equal(f.isOffline(), true);
-      f.restore();
-      const { checkout } = f.restart();
-      await f.start(checkout);
-      assert.equal((await checkout.resume(f.ctx, 'purchase', s)).state, 'completed');
-      assert.equal((await f.cart.load(f.ctx, 'cart', s))?.status, 'converted');
-      assert.equal(
-        (await f.inventory.level(f.ctx, { sku: 'SKU', location: 'west' }, s))?.allocated,
-        1,
-      );
-      assert.equal((await f.payments.load(f.ctx, 'purchase', s))?.state, 'authorized');
-      const events = (await f.db.read(f.ctx, null, 100, s)).items;
-      assert.equal(events.filter((e) => e.type === 'order.placed').length, 1);
-      assert.equal(events.filter((e) => e.type === 'checkout.completed').length, 1);
-      assert.equal(events.filter((e) => e.type === 'processor.claimed').length, 1);
-      assert.equal(f.calls(), 1);
-      assert.ok(
-        await f.db.receipt(
-          f.ctx,
-          {
-            namespace: 'checkout',
-            target: { kind: 'checkout', id: 'purchase' },
-            key: id('accept'),
-          },
-          s,
-        ),
-      );
-      assert.doesNotMatch(JSON.stringify(events), /vm_PRIVATE|SECRET/);
+type CrashMode = 'paid' | 'challenge' | 'free-digital' | 'expiry-compensation';
+const terminal = new Set(['completed', 'failed', 'expired', 'cancelled']);
+/** Drives one purchase to its terminal state. Replays on fresh services after any crash. */
+function crashDriver(f: Fixture, mode: CrashMode) {
+  let confirmed = false,
+    authorized = false;
+  return async (api: CheckoutService) => {
+    const x = await f.start(api);
+    if (mode === 'expiry-compensation') {
+      if (!authorized) {
+        assert.ok(x.attemptId);
+        assert.equal((await f.payments.reconcile(f.ctx, x.attemptId, s)).status, 'succeeded');
+        authorized = true;
+      }
+      if (f.clock.now() < x.deadline) f.clock.advance(x.deadline - f.clock.now());
     }
-});
+    for (let step = 0; step < 6; step++) {
+      const r = await api.resume(f.ctx, 'purchase', s);
+      if (terminal.has(r.state)) return r;
+      if (r.state === 'awaiting_action' && !confirmed) {
+        const q = await api.quoted(f.ctx, 'purchase', null, s);
+        await f.processor.confirm(
+          {
+            tenant: f.ctx.tenant,
+            account: 'merchant',
+            paymentId: 'purchase',
+            attemptId: x.attemptId!,
+            kind: 'authorize',
+            parent: null,
+            amount: { currency: q.currency, minor: String(q.totals.payable.minor) },
+          },
+          true,
+          s,
+        );
+        confirmed = true;
+      }
+    }
+    throw Error('checkout did not settle');
+  };
+}
+async function crashFixture(mode: CrashMode) {
+  return fixture(mode === 'challenge' ? 'challenge' : 'approve', mode === 'free-digital');
+}
+for (const mode of ['paid', 'challenge', 'free-digital', 'expiry-compensation'] as const)
+  test(`crash before and after each ${mode} checkout commit, then replay on fresh services`, async () => {
+    const clean = await crashFixture(mode);
+    clean.crash(0, false);
+    await crashDriver(clean, mode)(clean.checkout);
+    const boundaries = clean.commits();
+    assert.ok(boundaries >= 4);
+    for (const after of [false, true])
+      for (let boundary = 1; boundary <= boundaries; boundary++) {
+        const f = await crashFixture(mode);
+        const drive = crashDriver(f, mode);
+        f.crash(boundary, after);
+        await assert.rejects(drive(f.checkout));
+        assert.equal(f.isOffline(), true, `${mode} boundary ${boundary}`);
+        f.restore();
+        const { checkout } = f.restart();
+        const final = await drive(checkout);
+        const events = (await f.db.read(f.ctx, null, 200, s)).items;
+        const count = (type: string) => events.filter((e) => e.type === type).length;
+        const payment = await f.payments.load(f.ctx, 'purchase', s);
+        if (mode === 'expiry-compensation') {
+          assert.equal(final.state, 'expired');
+          assert.equal(payment?.state, 'voided');
+          assert.equal((await f.cart.load(f.ctx, 'cart', s))?.status, 'open');
+          assert.equal(await f.orders.load(f.ctx, 'purchase', s), null);
+          const level = await f.inventory.level(f.ctx, { sku: 'SKU', location: 'west' }, s);
+          assert.equal(level?.held, 0);
+          assert.equal(level?.allocated, 0);
+          assert.equal(count('checkout.expired'), 1);
+        } else {
+          assert.equal(final.state, 'completed');
+          assert.equal((await f.cart.load(f.ctx, 'cart', s))?.status, 'converted');
+          assert.equal(count('order.placed'), 1);
+          assert.equal(count('checkout.completed'), 1);
+          if (mode === 'free-digital') {
+            assert.equal(payment, null);
+            assert.equal(f.calls(), 0);
+          } else {
+            assert.equal(payment?.state, 'authorized');
+            assert.equal(
+              (await f.inventory.level(f.ctx, { sku: 'SKU', location: 'west' }, s))?.allocated,
+              1,
+            );
+            assert.equal(count('processor.claimed'), 1);
+            assert.equal(f.calls(), 1);
+          }
+        }
+        assert.deepEqual((await f.db.due(f.ctx, { queue: 'checkout_recovery' }, s)).items, []);
+        assert.ok(
+          await f.db.receipt(
+            f.ctx,
+            {
+              namespace: 'checkout',
+              target: { kind: 'checkout', id: 'purchase' },
+              key: id('accept'),
+            },
+            s,
+          ),
+        );
+        assert.doesNotMatch(JSON.stringify(events), /vm_PRIVATE|SECRET|action_/);
+      }
+  });
 test('challenge survives restart and returns its private continuation only to the caller', async () => {
   const f = await fixture('challenge');
   const x = await f.start(),
     waiting = await f.checkout.resume(f.ctx, 'purchase', s);
   assert.equal(waiting.state, 'awaiting_action');
   assert.ok(waiting.challengeRef);
-  const q = await f.checkout.quoted(f.ctx, 'purchase', s);
+  const q = await f.checkout.quoted(f.ctx, 'purchase', null, s);
   const lookup: AttemptLookup = {
     tenant: f.ctx.tenant,
     account: 'merchant',
@@ -271,7 +350,7 @@ for (const alreadyWaiting of [false, true]) {
     const accepted = await f.start();
     if (alreadyWaiting) await f.checkout.resume(f.ctx, 'purchase', s);
     const before = await f.checkout.load(f.ctx, 'purchase', s);
-    const q = await f.checkout.quoted(f.ctx, 'purchase', s);
+    const q = await f.checkout.quoted(f.ctx, 'purchase', null, s);
     const lookup: AttemptLookup = {
       tenant: f.ctx.tenant,
       account: 'merchant',
@@ -629,7 +708,7 @@ test('a new cancellation cannot finalize checkout while a captured payment await
 test('checkout cancellation and recovery reject an authorization belonging to another purchase', async () => {
   const f = await fixture('challenge');
   const checkout = await f.start();
-  const amount = (await f.checkout.quoted(f.ctx, 'purchase', s)).totals.payable;
+  const amount = (await f.checkout.quoted(f.ctx, 'purchase', null, s)).totals.payable;
   const other = await f.payments.execute(
     f.c('checkout_authorize', 0),
     {
@@ -683,7 +762,7 @@ for (const repeat of [false, true]) {
     assert.deepEqual((await worker.recover(f.ctx, null, 10, s)).items, ['purchase']);
     assert.equal((await worker.load(f.ctx, 'purchase', s))?.target, 'expired');
     assert.equal((await f.inventory.load(f.ctx, 'purchase', s))?.state, 'expired');
-    const quote = await worker.quoted(f.ctx, 'purchase', s);
+    const quote = await worker.quoted(f.ctx, 'purchase', null, s);
     await f.processor.confirm(
       {
         tenant: f.ctx.tenant,
@@ -777,7 +856,7 @@ test('reading a quote by digest detects a requote even when the first pricing co
   const price = () =>
     f.checkout.execute(f.c('first', 1), 'purchase', { kind: 'quote', request: f.req }, s);
   const first = await price();
-  const read = (digest: string) => f.checkout.quoted(f.ctx, 'purchase', s, digest);
+  const read = (digest: string) => f.checkout.quoted(f.ctx, 'purchase', digest, s);
   assert.equal((await read(first.quoteDigest!)).digest, first.quoteDigest);
   const load = f.db.load.bind(f.db);
   f.db.load = async (...args) => {
@@ -795,7 +874,7 @@ test('reading a quote by digest detects a requote even when the first pricing co
   await assert.rejects(read(first.quoteDigest!), { code: 'conflict' });
   assert.deepEqual(await price(), first);
   await assert.rejects(read(first.quoteDigest!), { code: 'conflict' });
-  const latest = await f.checkout.quoted(f.ctx, 'purchase', s);
+  const latest = await f.checkout.quoted(f.ctx, 'purchase', null, s);
   assert.equal(latest.rulesRevision, 'r2');
   assert.deepEqual(await read(latest.digest), latest);
   f.db.load = async (...args) => {
@@ -885,4 +964,194 @@ test('checkout rejects a prepared authorization for different terms before commi
   assert.equal(f.calls(), 0);
   f.payments.prepareAuthorization = prepare;
   assert.equal((await accept()).state, 'processing');
+});
+
+test('a 100-line paid basket with freight and sales tax reaches placement', async () => {
+  const f = await fixture('approve', false, 100);
+  await f.start();
+  assert.equal((await f.payments.load(f.ctx, 'purchase', s))?.components.length, 202);
+  assert.equal((await f.checkout.resume(f.ctx, 'purchase', s)).state, 'completed');
+  assert.equal((await f.orders.load(f.ctx, 'purchase', s))?.lines.length, 100);
+});
+
+test('checkout applies the configured payment and wire limits before saving the offer', async () => {
+  const f = await fixture();
+  const payments = new PaymentService(f.db, f.processor, f.clock, { components: 1 });
+  await using checkout = new CheckoutService({ ...dependencies(f), payments });
+  await checkout.execute(f.c('create', 0), 'purchase', { kind: 'create', cartId: 'cart' }, s);
+  const price = (api: CheckoutService) =>
+    api.execute(f.c('quote', 1), 'purchase', { kind: 'quote', request: f.req }, s);
+  await assert.rejects(price(checkout), { code: 'capacity' });
+  const original = await f.quotes.quote(f.req, s);
+  let traversed = false;
+  const huge = new Array<(typeof original.lines)[number]>(150000);
+  Object.defineProperty(huge, 0, {
+    get() {
+      traversed = true;
+      return original.lines[0];
+    },
+  });
+  f.quotes.quote = async () => ({ ...original, lines: huge });
+  await assert.rejects(price(f.checkout), { code: 'capacity' });
+  assert.equal(traversed, false);
+  assert.equal(await f.db.load(f.ctx, { kind: 'checkout_quote', id: 'purchase' }, s), null);
+  assert.equal((await checkout.load(f.ctx, 'purchase', s))?.state, 'draft');
+  await payments.close();
+});
+
+test('a quote the order service cannot place is refused before any payment exists', async () => {
+  const f = await fixture('approve', false, 3);
+  const orders = new OrderService({
+    store: f.db,
+    payments: f.payments,
+    inventory: f.inventory,
+    clock: f.clock,
+    allocations: 1,
+  });
+  await using checkout = new CheckoutService({ ...dependencies(f), orders });
+  await checkout.execute(f.c('create', 0), 'purchase', { kind: 'create', cartId: 'cart' }, s);
+  await assert.rejects(
+    checkout.execute(f.c('quote', 1), 'purchase', { kind: 'quote', request: f.req }, s),
+    { code: 'capacity' },
+  );
+  assert.equal(await f.db.load(f.ctx, { kind: 'checkout_quote', id: 'purchase' }, s), null);
+  assert.equal((await checkout.load(f.ctx, 'purchase', s))?.state, 'draft');
+  assert.equal(await f.payments.load(f.ctx, 'purchase', s), null);
+  assert.equal(f.calls(), 0);
+  await orders.close();
+});
+
+test('recovery advances past a failed checkout and retries it after its backoff', async () => {
+  const f = await fixture();
+  for (const name of ['a', 'b', 'c'])
+    await f.checkout.execute(f.c('create', 0), name, { kind: 'create', cartId: 'cart' }, s);
+  f.clock.advance(900000);
+  const resume = f.checkout.resume.bind(f.checkout);
+  f.checkout.resume = async (ctx, name, signal) => {
+    if (name === 'a') throw Error('private adapter details');
+    return resume(ctx, name, signal);
+  };
+  const first = await f.checkout.recover(f.ctx, null, 2, s);
+  assert.deepEqual(first.failures, [{ id: 'a', code: 'internal', retry: 'reconcile' }]);
+  assert.deepEqual(first.items, ['b']);
+  assert.deepEqual(first.parked, []);
+  assert.ok(first.next);
+  assert.deepEqual((await f.checkout.recover(f.ctx, first.next, 2, s)).items, ['c']);
+  assert.deepEqual(await f.checkout.recoveryStatus(f.ctx, 'a', s), {
+    checkoutVersion: 1,
+    failures: 1,
+    parked: false,
+    code: 'internal',
+  });
+  f.checkout.resume = resume;
+  // The failed checkout waits out its backoff instead of repeating on every scan.
+  assert.deepEqual((await f.checkout.recover(f.ctx, null, 2, s)).items, []);
+  f.clock.advance(30000);
+  assert.deepEqual((await f.checkout.recover(f.ctx, null, 2, s)).items, ['a']);
+  assert.equal((await f.checkout.load(f.ctx, 'a', s))?.state, 'expired');
+  assert.equal(await f.checkout.recoveryStatus(f.ctx, 'a', s), null);
+});
+
+test('quote wire budget counts the complete payload and preserves its digest at the boundary', async () => {
+  const f = await fixture();
+  const { digest, ...payload } = await f.quotes.quote(f.req, s);
+  const wire = JSON.stringify(payload, (_, v: unknown) => (typeof v === 'bigint' ? String(v) : v));
+  const bytes = new TextEncoder().encode(wire).length;
+  const command = f.c('quote', 1);
+  await f.checkout.execute(f.c('create', 0), 'purchase', { kind: 'create', cartId: 'cart' }, s);
+  for (const snapshotBytes of [bytes - 1, bytes]) {
+    await using checkout = new CheckoutService({ ...dependencies(f), snapshotBytes });
+    const price = checkout.execute(command, 'purchase', { kind: 'quote', request: f.req }, s);
+    if (snapshotBytes < bytes) await assert.rejects(price, { code: 'capacity' });
+    else assert.equal((await price).quoteDigest, digest);
+  }
+});
+
+for (const nextOwner of [null, 'second_checkout']) {
+  test(`expiry compensates an authorized checkout after its cart is unlocked (next owner ${nextOwner})`, async () => {
+    const f = await fixture();
+    const purchase = await f.start();
+    await f.payments.reconcile(f.ctx, purchase.attemptId!, s);
+    const cart = await f.cart.apply(
+      f.c('unlock', purchase.cartVersion! + 1),
+      'cart',
+      { kind: 'unlock', checkoutId: purchase.id },
+      s,
+    );
+    const expected =
+      nextOwner === null
+        ? cart
+        : await f.cart.apply(
+            f.c('lock_again', cart.version),
+            'cart',
+            { kind: 'lock', checkoutId: nextOwner, quotedVersion: cart.version },
+            s,
+          );
+    f.clock.advance(purchase.deadline - f.clock.now());
+    const { checkout } = f.restart();
+    f.beforeNextCommit((change) => {
+      assert.ok(
+        change.guards.some(
+          ({ key, expected: version }) =>
+            key.kind === 'cart' && key.id === expected.id && version === expected.version,
+        ),
+      );
+      assert.ok(change.writes.every(({ key }) => key.kind !== 'cart'));
+    });
+    assert.equal((await checkout.resume(f.ctx, purchase.id, s)).state, 'compensating');
+    assert.equal((await checkout.resume(f.ctx, purchase.id, s)).state, 'expired');
+    assert.equal((await f.payments.load(f.ctx, purchase.id, s))?.state, 'voided');
+    assert.equal((await f.inventory.level(f.ctx, { sku: 'SKU', location: 'west' }, s))?.held, 0);
+    assert.deepEqual(await f.cart.load(f.ctx, 'cart', s), expected);
+    assert.deepEqual((await f.db.due(f.ctx, { queue: 'checkout_recovery' }, s)).items, []);
+    assert.equal(f.calls(), 2);
+  });
+}
+
+test('a mixed cart with 99 downloads and one split physical line reaches placement', async () => {
+  const f = await fixture();
+  const cart = await f.cart.apply(
+    f.c('expand', 2),
+    'cart',
+    {
+      kind: 'edit',
+      edits: [
+        { kind: 'set', lineId: '1', quantity: 2 },
+        ...Array.from({ length: 99 }, () => ({
+          kind: 'add' as const,
+          variantId: 'download',
+          quantity: 1,
+        })),
+      ],
+    },
+    s,
+  );
+  await f.inventory.adjust(f.c('seed_east', 0), { sku: 'SKU', location: 'east' }, 1, s);
+  await f.checkout.execute(f.c('create', 0), 'purchase', { kind: 'create', cartId: 'cart' }, s);
+  const quoted = await f.checkout.execute(
+    f.c('quote', 1),
+    'purchase',
+    { kind: 'quote', request: { ...f.req, cartVersion: cart.version, lines: cart.lines } },
+    s,
+  );
+  const allocations = ['west', 'east'].map((location) => ({ lineId: '1', location, quantity: 1 }));
+  await f.checkout.execute(
+    f.c('accept', 2),
+    'purchase',
+    {
+      kind: 'accept',
+      digest: quoted.quoteDigest!,
+      allocations,
+      method: { tenant: f.ctx.tenant, account: 'merchant', vaultId: 'vm_fixture' },
+    },
+    s,
+  );
+  assert.equal((await f.checkout.resume(f.ctx, 'purchase', s)).state, 'completed');
+  const reservation = await f.inventory.load(f.ctx, 'purchase', s);
+  assert.equal(reservation?.state, 'allocated');
+  assert.deepEqual(
+    reservation.slices.map(({ lineId, location, quantity }) => ({ lineId, location, quantity })),
+    allocations,
+  );
+  assert.equal((await f.orders.load(f.ctx, 'purchase', s))?.lines.length, 100);
 });

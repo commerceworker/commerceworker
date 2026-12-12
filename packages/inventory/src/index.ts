@@ -1,6 +1,11 @@
 export { InsufficientStockError } from './insufficient-stock-error.ts';
 export { InventoryBusyError } from './inventory-busy-error.ts';
-export { type InventoryLimits, InventoryService } from './inventory-service.ts';
+export type { ExpiryFailure } from './inventory-service.ts';
+export {
+  type InventoryLimits,
+  InventoryService,
+  type ReservationExpiryPage,
+} from './inventory-service.ts';
 export { verifyPurchaseStock } from './purchase-stock.ts';
 export {
   type DispatchSlice,

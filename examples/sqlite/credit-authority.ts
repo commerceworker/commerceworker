@@ -8,12 +8,14 @@ import {
   creditRequest,
   creditRequestId,
 } from '../post-purchase/purchase-credit.ts';
+import { sqliteGuarded, sqliteTransaction } from './sqlite-errors.ts';
 
 export class SqliteCreditAuthority implements CreditAuthority {
   #db: DatabaseSync;
   constructor(db: DatabaseSync) {
     this.#db = db;
-    db.exec(`CREATE TABLE IF NOT EXISTS credit_accounts (
+    sqliteGuarded(() =>
+      db.exec(`CREATE TABLE IF NOT EXISTS credit_accounts (
       tenant TEXT NOT NULL, account TEXT NOT NULL, currency TEXT NOT NULL, net_days INTEGER NOT NULL, available TEXT NOT NULL,
       PRIMARY KEY (tenant,account)
     ) STRICT;
@@ -25,7 +27,8 @@ export class SqliteCreditAuthority implements CreditAuthority {
     CREATE TABLE IF NOT EXISTS credit_cancellations (
       tenant TEXT NOT NULL, request_id TEXT NOT NULL, digest TEXT NOT NULL,
       PRIMARY KEY (tenant,request_id)
-    ) STRICT`);
+    ) STRICT`),
+    );
   }
   #decision(ctx: Context, requestId: string): CreditDecision | null {
     const row = this.#db
@@ -51,18 +54,11 @@ export class SqliteCreditAuthority implements CreditAuthority {
     signal: AbortSignal,
   ): Promise<CreditDecision | null> {
     checkAbort(signal);
-    return this.#decision(context(scope), requestId);
+    const ctx = context(scope);
+    return sqliteGuarded(() => this.#decision(ctx, requestId));
   }
   #transaction<T>(action: () => T): T {
-    this.#db.exec('BEGIN IMMEDIATE');
-    try {
-      const value = action();
-      this.#db.exec('COMMIT');
-      return value;
-    } catch (error) {
-      if (this.#db.isTransaction) this.#db.exec('ROLLBACK');
-      throw error;
-    }
+    return sqliteTransaction(this.#db, action);
   }
   #available(ctx: Context, account: string, currency: string, netDays?: number): bigint {
     const row = this.#db
@@ -131,6 +127,7 @@ export class SqliteCreditAuthority implements CreditAuthority {
   ): Promise<CreditDecision> {
     checkAbort(signal);
     const ctx = context(scope);
+    requireValid(typeof requestId === 'string' && typeof digest === 'string');
     return this.#transaction(() => {
       const prior = this.#decision(ctx, requestId);
       if (!prior) {

@@ -52,10 +52,18 @@ export async function smoke(): Promise<string[]> {
   ]);
   if (shares[1]?.amount.minor !== 51n) throw Error('Allocation');
   const store = new MemoryCommerceStore(new ManualClock());
-  await testCommerceStore(
-    async () => ({ first: store, second: store, reader: new MemoryEventReader(store) }),
-    new AbortController().signal,
-  );
+  await testCommerceStore(async (_signal, limits) => {
+    const suiteClock = new ManualClock();
+    const suiteStore = new MemoryCommerceStore(suiteClock, limits);
+    return {
+      first: suiteStore,
+      second: suiteStore,
+      reader: new MemoryEventReader(suiteStore),
+      now: () => suiteClock.now(),
+      advance: (ms) => suiteClock.advance(ms),
+      close: (s) => suiteStore.close(s),
+    };
+  }, new AbortController().signal);
   const ctx: Context = { tenant: id('phase3'), correlation: id('smoke') },
     signal = new AbortController().signal;
   const clock = new ManualClock();

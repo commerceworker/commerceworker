@@ -1,6 +1,6 @@
 import { CommerceError } from '@commerceworker/util';
 export class IdempotencyConflictError extends CommerceError {
-  constructor() {
-    super('idempotency');
+  constructor(options?: ErrorOptions) {
+    super('idempotency', options);
   }
 }

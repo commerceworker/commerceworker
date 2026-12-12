@@ -1,4 +1,5 @@
-import { encodeMoney, type Money, minorDigits } from '@commerceworker/money';
+import { commandDigest, encodeCanonicalJson } from '@commerceworker/events';
+import { currency, encodeMoney, type Money, minorDigits, money } from '@commerceworker/money';
 import { type Quote, totalQuote } from '@commerceworker/pricing';
 import {
   boundedList,
@@ -8,6 +9,7 @@ import {
   requireValid,
   uniqueIndex,
 } from '@commerceworker/util';
+import { orderReadCeilings } from './limits.ts';
 
 function hash(s: string): string {
   requireValid(typeof s === 'string' && /^[a-f0-9]{64}$/.test(s));
@@ -25,53 +27,83 @@ export type ArchivedQuote = Readonly<
     service: Readonly<{ id: string; revision: string; taxClass: string; expiresAt: number }> | null;
   }
 >;
-export function archiveQuote(q: Quote, maxLines = 100, maxAllocations = 4096): ArchivedQuote {
-  fields(q, [
-    'schemaVersion',
-    'currencyRevision',
-    'minorDigits',
-    'priceList',
-    'taxPolicy',
-    'zone',
-    'tenant',
-    'cartId',
-    'cartVersion',
-    'currency',
-    'inputDigest',
-    'digest',
-    'expiresAt',
-    'rulesRevision',
-    'priceRevision',
-    'taxRevision',
-    'service',
-    'lines',
-    'discounts',
-    'taxes',
-    'freight',
-    'totals',
-  ]);
+const quoteKeys = [
+  'schemaVersion',
+  'currencyRevision',
+  'minorDigits',
+  'priceList',
+  'taxPolicy',
+  'zone',
+  'tenant',
+  'cartId',
+  'cartVersion',
+  'currency',
+  'inputDigest',
+  'digest',
+  'expiresAt',
+  'rulesRevision',
+  'priceRevision',
+  'taxRevision',
+  'service',
+  'lines',
+  'discounts',
+  'taxes',
+  'freight',
+  'totals',
+] as const;
+const lineKeys = [
+  'id',
+  'variantId',
+  'quantity',
+  'sku',
+  'kind',
+  'unit',
+  'gross',
+  'discount',
+  'net',
+  'included',
+  'additional',
+] as const;
+const taxKeys = [
+  'lineId',
+  'component',
+  'jurisdiction',
+  'taxClass',
+  'bps',
+  'method',
+  'rounding',
+  'inclusion',
+  'basis',
+  'amount',
+] as const;
+const totalKeys = [
+  'merchandise',
+  'discount',
+  'freight',
+  'includedTax',
+  'additionalTax',
+  'payable',
+] as const;
+/**
+ * Archives an engine-issued quote with monetary values as decimal minor-unit strings. Validates the
+ * quote's shape and internal consistency; it does not prove the quote came from a `QuoteEngine`.
+ * `maxAllocations` defaults to the read ceiling; `OrderService` passes its configured admission
+ * limit, so only placement enforces it.
+ */
+export function archiveQuote(
+  q: Quote,
+  maxLines = 100,
+  maxAllocations: number = orderReadCeilings.allocations,
+): ArchivedQuote {
+  fields(q, quoteKeys);
   requireValid(q.schemaVersion === 1 && q.minorDigits === minorDigits(q.currency));
   const amt = (m: Money) => {
     fields(m, ['minor', 'currency']);
     requireValid(m.currency === q.currency && m.minor >= 0n);
     return encodeMoney(m).minor;
   };
-  const indexed = uniqueIndex(q.lines, (l) => l.id, maxLines);
-  requireValid(indexed.size && !indexed.has('freight'));
-  const lines = q.lines.map((l) => {
-    fields(l, [
-      'id',
-      'variantId',
-      'quantity',
-      'sku',
-      'kind',
-      'unit',
-      'gross',
-      'discount',
-      'net',
-      'included',
-      'additional',
-    ]);
+  const lines = boundedList(q.lines, maxLines).map((l) => {
+    fields(l, lineKeys);
     requireValid(l.kind === 'physical' || l.kind === 'digital');
     return {
       id: identifier(l.id),
@@ -87,6 +119,8 @@ export function archiveQuote(q: Quote, maxLines = 100, maxAllocations = 4096): A
       additional: amt(l.additional),
     };
   });
+  const indexed = uniqueIndex(q.lines, (l) => l.id, maxLines);
+  requireValid(indexed.size && !indexed.has('freight'));
   const sums = new Map<string, { discount: bigint; included: bigint; additional: bigint }>(
     [...indexed.keys(), 'freight'].map((k) => [k, { discount: 0n, included: 0n, additional: 0n }]),
   );
@@ -115,18 +149,7 @@ export function archiveQuote(q: Quote, maxLines = 100, maxAllocations = 4096): A
     );
   } else requireValid(freight.charge === '0');
   const taxes = boundedList(q.taxes, maxAllocations).map((t) => {
-    fields(t, [
-      'lineId',
-      'component',
-      'jurisdiction',
-      'taxClass',
-      'bps',
-      'method',
-      'rounding',
-      'inclusion',
-      'basis',
-      'amount',
-    ]);
+    fields(t, taxKeys);
     const sum = sums.get(t.lineId);
     requireValid(
       sum &&
@@ -163,7 +186,7 @@ export function archiveQuote(q: Quote, maxLines = 100, maxAllocations = 4096): A
     );
   }
   const calculated = totalQuote(q.lines, q.freight, maxLines);
-  fields(q.totals, Object.keys(calculated));
+  fields(q.totals, totalKeys);
   const total = (key: keyof typeof calculated) => {
     const value = amt(q.totals[key]);
     requireValid(value === amt(calculated[key]));
@@ -208,4 +231,76 @@ export function archiveQuote(q: Quote, maxLines = 100, maxAllocations = 4096): A
         }
       : null,
   };
+}
+/** Digest of an archived quote at placement, bounded by the configured snapshot size. */
+export function archiveDigest(
+  quote: ArchivedQuote,
+  signal: AbortSignal,
+  maxBytes: number = orderReadCeilings.snapshotBytes,
+): Promise<string> {
+  return commandDigest(quote, signal, { bytes: maxBytes, items: 1 + maxBytes });
+}
+/**
+ * Decodes a stored archived quote. Checks the schema version, every field and the same internal
+ * consistency `archiveQuote` checks, then requires the stored value to equal the re-archived quote.
+ * Limits default to the fixed read ceilings so history stays readable after a limit is lowered.
+ */
+export function readArchivedQuote(
+  value: unknown,
+  limits: Readonly<{ lines?: number; allocations?: number }> = {},
+): ArchivedQuote {
+  const maxLines = natural(limits.lines ?? orderReadCeilings.lines, 1);
+  const maxAllocations = natural(limits.allocations ?? orderReadCeilings.allocations, 1);
+  fields(value, quoteKeys);
+  const v = { ...value };
+  requireValid(v.schemaVersion === 1 && typeof v.currency === 'string');
+  const code = currency(v.currency);
+  const m = (minor: unknown): Money => {
+    requireValid(typeof minor === 'string' && /^(0|[1-9][0-9]{0,23})$/.test(minor));
+    return money(BigInt(minor), code);
+  };
+  const lines = boundedList(v.lines as unknown[], maxLines).map((l) => {
+    fields(l, lineKeys);
+    return {
+      ...l,
+      unit: m(l.unit),
+      gross: m(l.gross),
+      discount: m(l.discount),
+      net: m(l.net),
+      included: m(l.included),
+      additional: m(l.additional),
+    };
+  });
+  const discounts = boundedList(v.discounts as unknown[], maxAllocations).map((d) => {
+    fields(d, ['ruleId', 'lineId', 'amount']);
+    return { ...d, amount: m(d.amount) };
+  });
+  const taxes = boundedList(v.taxes as unknown[], maxAllocations).map((t) => {
+    fields(t, taxKeys);
+    return { ...t, basis: m(t.basis), amount: m(t.amount) };
+  });
+  const f = v.freight;
+  fields(f, ['charge', 'included', 'additional']);
+  const freight = { charge: m(f.charge), included: m(f.included), additional: m(f.additional) };
+  const t = v.totals;
+  fields(t, totalKeys);
+  const totals = Object.fromEntries(totalKeys.map((k) => [k, m(t[k])]));
+  const s = v.service;
+  let service: unknown = null;
+  if (s !== null) {
+    fields(s, ['id', 'revision', 'taxClass', 'expiresAt']);
+    service = { ...s, zone: v.zone, tenant: v.tenant, charge: freight.charge };
+  }
+  const quote = archiveQuote(
+    { ...v, lines, discounts, taxes, freight, totals, service } as unknown as Quote,
+    maxLines,
+    maxAllocations,
+  );
+  // The archive is canonical: anything archiveQuote would not have produced is a tampered row.
+  const bounds = {
+    bytes: orderReadCeilings.snapshotBytes,
+    items: 1 + orderReadCeilings.snapshotBytes,
+  };
+  requireValid(encodeCanonicalJson(quote, bounds) === encodeCanonicalJson(value, bounds));
+  return quote;
 }

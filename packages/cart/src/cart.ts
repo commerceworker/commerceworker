@@ -7,7 +7,10 @@ import {
   natural,
   requireValid,
 } from '@commerceworker/util';
+import { type CartLimits, cartReadLimits, checkedCartLimits } from './cart-limits.ts';
 import { InvalidCartTransitionError } from './invalid-cart-transition-error.ts';
+
+export type { CartLimits } from './cart-limits.ts';
 export type CartLine = Readonly<{ id: string; variantId: string; quantity: number }>;
 export type Cart = Readonly<{
   id: string;
@@ -31,12 +34,6 @@ export type CartCommand =
   | Readonly<{ kind: 'lock'; checkoutId: string; quotedVersion: number }>
   | Readonly<{ kind: 'convert' | 'unlock'; checkoutId: string }>
   | Readonly<{ kind: 'expire' | 'cancel' }>;
-export interface CartLimits {
-  readonly maxLines?: number;
-  readonly maxQuantity?: number;
-  readonly maxEdits?: number;
-  readonly ttlMs?: number;
-}
 function currencyCode(value: unknown): string {
   requireValid(typeof value === 'string' && /^[A-Z]{3}$/.test(value));
   return value;
@@ -44,38 +41,50 @@ function currencyCode(value: unknown): string {
 function transition(ok: unknown): asserts ok {
   if (!ok) throw new InvalidCartTransitionError();
 }
-export function cartCommand(a: CartCommand, l: CartLimits): CartCommand {
+function lineEdit(input: unknown, maxQuantity: number): LineEdit {
+  fields(input, ['kind', 'variantId', 'lineId', 'quantity']);
+  const e: Record<string, unknown> = { ...input };
+  switch (e.kind) {
+    case 'add':
+      fields(e, ['kind', 'variantId', 'quantity']);
+      return {
+        kind: e.kind,
+        variantId: identifier(e.variantId),
+        quantity: natural(e.quantity, 1, maxQuantity),
+      };
+    case 'remove':
+      fields(e, ['kind', 'lineId']);
+      return { kind: e.kind, lineId: identifier(e.lineId) };
+    case 'set':
+      fields(e, ['kind', 'lineId', 'quantity']);
+      return {
+        kind: e.kind,
+        lineId: identifier(e.lineId),
+        quantity: natural(e.quantity, 1, maxQuantity),
+      };
+    default:
+      throw new InvalidCartTransitionError();
+  }
+}
+/**
+ * Validates an untrusted cart command against the configured admission limits. Malformed input
+ * throws `CommerceError('invalid')` or `InvalidCartTransitionError`; too many edits throw
+ * `CapacityError`. Invalid limits configuration throws TypeError or RangeError.
+ */
+export function cartCommand(action: CartCommand, limits: CartLimits = {}): CartCommand {
+  const l = checkedCartLimits(limits);
+  fields(action, ['kind', 'currency', 'edits', 'checkoutId', 'quotedVersion']);
+  const a: Record<string, unknown> = { ...action };
   switch (a.kind) {
     case 'create':
       fields(a, ['kind', 'currency']);
       return { kind: a.kind, currency: currencyCode(a.currency) };
     case 'edit': {
       fields(a, ['kind', 'edits']);
-      requireValid(boundedList(a.edits, l.maxEdits ?? 100).length > 0);
-      const edits = a.edits.map((e): LineEdit => {
-        switch (e.kind) {
-          case 'add':
-            fields(e, ['kind', 'variantId', 'quantity']);
-            return {
-              kind: e.kind,
-              variantId: identifier(e.variantId),
-              quantity: natural(e.quantity, 1, l.maxQuantity ?? 9999),
-            };
-          case 'remove':
-            fields(e, ['kind', 'lineId']);
-            return { kind: e.kind, lineId: identifier(e.lineId) };
-          case 'set':
-            fields(e, ['kind', 'lineId', 'quantity']);
-            return {
-              kind: e.kind,
-              lineId: identifier(e.lineId),
-              quantity: natural(e.quantity, 1, l.maxQuantity ?? 9999),
-            };
-          default:
-            throw new InvalidCartTransitionError();
-        }
-      });
-      return { kind: a.kind, edits };
+      requireValid(Array.isArray(a.edits));
+      const list: readonly unknown[] = [...boundedList(a.edits as readonly unknown[], l.maxEdits)];
+      requireValid(list.length > 0);
+      return { kind: a.kind, edits: list.map((e) => lineEdit(e, l.maxQuantity)) };
     }
     case 'lock':
       fields(a, ['kind', 'checkoutId', 'quotedVersion']);
@@ -96,7 +105,12 @@ export function cartCommand(a: CartCommand, l: CartLimits): CartCommand {
       throw new InvalidCartTransitionError();
   }
 }
-export function decodeCart(v: unknown, l: CartLimits = {}): Cart {
+/**
+ * Decodes a stored cart against fixed read ceilings. Configured limits apply only when admitting
+ * edits, so lowering them never makes an existing cart unreadable. The second argument is
+ * accepted for compatibility and ignored.
+ */
+export function decodeCart(v: unknown, _limits?: CartLimits): Cart {
   fields(v, [
     'id',
     'tenant',
@@ -121,7 +135,7 @@ export function decodeCart(v: unknown, l: CartLimits = {}): Cart {
   const version = natural(v.version, 1);
   requireValid(Array.isArray(v.lines));
   const seen = new Set<string>();
-  const lines = boundedList(v.lines, l.maxLines ?? 100).map((line: unknown) => {
+  const lines = boundedList(v.lines, cartReadLimits.maxLines).map((line: unknown) => {
     fields(line, ['id', 'variantId', 'quantity']);
     const id = identifier(line.id);
     requireValid(/^[1-9][0-9]*$/.test(id) && Number(id) <= highWater && !seen.has(id));
@@ -129,7 +143,7 @@ export function decodeCart(v: unknown, l: CartLimits = {}): Cart {
     return {
       id,
       variantId: identifier(line.variantId),
-      quantity: natural(line.quantity, 1, l.maxQuantity ?? 9999),
+      quantity: natural(line.quantity, 1, cartReadLimits.maxQuantity),
     };
   });
   const locked = status === 'locked' || status === 'converted';
@@ -156,9 +170,10 @@ export function decideCart(
   at: number,
   limits: CartLimits = {},
 ): Cart {
-  return applyCartCommand(decodeCart(cart, limits), cartCommand(action, limits), at, limits);
+  const l = checkedCartLimits(limits);
+  return applyCartCommand(decodeCart(cart), cartCommand(action, l), at, l);
 }
-function applyCartCommand(c: Cart, a: CartCommand, at: number, limits: CartLimits): Cart {
+function applyCartCommand(c: Cart, a: CartCommand, at: number, limits: Required<CartLimits>): Cart {
   natural(at);
   const next = { ...c, version: natural(c.version + 1) };
   if (c.status === 'locked') {
@@ -189,9 +204,11 @@ function applyCartCommand(c: Cart, a: CartCommand, at: number, limits: CartLimit
   const lines = new Map<string, CartLine>();
   for (const line of c.lines) lines.set(line.id, line);
   const touched = new Set<string>();
-  let highWater = c.highWater;
+  let highWater = c.highWater,
+    adds = false;
   for (const e of a.edits) {
     if (e.kind === 'add') {
+      adds = true;
       const id = String(natural(++highWater));
       lines.set(id, { id, variantId: e.variantId, quantity: e.quantity });
       continue;
@@ -202,7 +219,8 @@ function applyCartCommand(c: Cart, a: CartCommand, at: number, limits: CartLimit
     if (e.kind === 'remove') lines.delete(e.lineId);
     else lines.set(e.lineId, { ...old, quantity: e.quantity });
   }
-  requireValid(lines.size <= (limits.maxLines ?? 100));
+  // A cart stored under a larger limit can still shrink; only additions must fit the limit.
+  requireValid(!adds || lines.size <= limits.maxLines);
   return { ...next, highWater, lines: [...lines.values()] };
 }
 export function prepareCart(
@@ -214,20 +232,21 @@ export function prepareCart(
   at: number,
   limits: CartLimits = {},
 ): Prepared<Cart> {
+  const l = checkedCartLimits(limits);
   const key = { kind: 'cart', id: identifier(cartId) };
   checkedVersion(row, key, expected);
   natural(at);
+  const a = cartCommand(action, l);
   let result: Cart;
   let before: Cart | undefined;
   if (row) {
-    const current = decodeCart(row.value, limits);
+    const current = decodeCart(row.value);
     requireValid(
       current.id === key.id && current.tenant === ctx.tenant && current.version === row.version,
     );
     before = current;
-    result = applyCartCommand(current, cartCommand(action, limits), at, limits);
+    result = applyCartCommand(current, a, at, l);
   } else {
-    const a = cartCommand(action, limits);
     transition(a.kind === 'create');
     result = {
       tenant: ctx.tenant,
@@ -235,21 +254,21 @@ export function prepareCart(
       version: 1,
       status: 'open',
       currency: a.currency,
-      expiresAt: natural(at + natural(limits.ttlMs ?? 86400000, 1)),
+      expiresAt: natural(at + l.ttlMs),
       highWater: 0,
       lines: [],
       checkoutId: null,
       quotedVersion: null,
     };
   }
-  const change = writeEntity(ctx, key, expected, result, `cart.${action.kind}`, {
+  const change = writeEntity(ctx, key, expected, result, `cart.${a.kind}`, {
     status: result.status,
     lines: result.lines.length,
     checkoutId: result.checkoutId ?? before?.checkoutId ?? null,
     quotedVersion: result.quotedVersion ?? before?.quotedVersion ?? null,
   });
   const facts = [...change.facts];
-  if (action.kind === 'edit' && before) {
+  if (a.kind === 'edit' && before) {
     const old = new Map<string, CartLine>();
     for (const line of before.lines) old.set(line.id, line);
     for (const line of result.lines) {

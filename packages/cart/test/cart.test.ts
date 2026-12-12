@@ -153,7 +153,11 @@ test('cart expiry pages survive marker removal and overlapping workers record on
     { kind: 'lock', checkoutId: 'co', quotedVersion: 2 },
     signal,
   );
-  assert.deepEqual(await service.expire(ctx, null, 1, signal), { items: [], next: null });
+  assert.deepEqual(await service.expire(ctx, null, 1, signal), {
+    items: [],
+    failures: [],
+    next: null,
+  });
   clock.advance(10);
   const batches = await Promise.all([
     service.expire(ctx, null, 1, signal),
@@ -164,9 +168,14 @@ test('cart expiry pages survive marker removal and overlapping workers record on
   assert.equal(batches[1].next, batches[0].next);
   assert.deepEqual(await service.expire(ctx, batches[0].next, 1, signal), {
     items: ['b'],
+    failures: [],
     next: null,
   });
-  assert.deepEqual(await service.expire(ctx, null, 1, signal), { items: [], next: null });
+  assert.deepEqual(await service.expire(ctx, null, 1, signal), {
+    items: [],
+    failures: [],
+    next: null,
+  });
   const audit = await store.read(ctx, null, 50, signal);
   assert.deepEqual(
     audit.items.filter((event) => event.type === 'cart.expire').map((event) => event.key.id),
@@ -193,7 +202,11 @@ test('an expiry sweep skips a cart another command expires after its version che
     },
     { clock },
   );
-  assert.deepEqual(await worker.expire(ctx, null, 1, signal), { items: [], next: null });
+  assert.deepEqual(await worker.expire(ctx, null, 1, signal), {
+    items: [],
+    failures: [],
+    next: null,
+  });
   const audit = await store.read(ctx, null, 10, signal);
   assert.equal(audit.items.filter((event) => event.type === 'cart.expire').length, 1);
 });

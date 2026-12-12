@@ -70,3 +70,38 @@ test('annual booking requires current decisions and survives repeated delivery',
     signature: 'signed1',
   });
 });
+
+test('malformed terms, decisions and references are rejected as invalid', async () => {
+  await using store = new MemoryCommerceStore(new ManualClock());
+  const ctx = { tenant: id<'tenant'>('bank'), correlation: id<'correlation'>('deal') };
+  const signal = new AbortController().signal;
+  const terms = { contract: 'contract1', revision: 'v1', annualUsd: '120000' };
+  const command = { ctx, expected: 0, key: id<'command'>('decision') };
+  const decision = { role: 'ciso', approved: true, reviewer: 'ciso', evidence: 'record1' } as const;
+  for (const bad of [
+    null,
+    { ...terms, contract: 'not valid' },
+    { ...terms, annualUsd: 120000 },
+    { ...terms, extra: 1 },
+  ]) {
+    await assert.rejects(recordDecision(store, command, bad as never, decision, signal), {
+      code: 'invalid',
+    });
+  }
+  for (const bad of [
+    { ...decision, role: 'cfo' },
+    { ...decision, approved: 'yes' },
+    { ...decision, reviewer: '' },
+    null,
+  ]) {
+    await assert.rejects(recordDecision(store, command, terms, bad as never, signal), {
+      code: 'invalid',
+    });
+  }
+  await assert.rejects(bookSignedContract(store, ctx, terms, 'bad ref', signal), {
+    code: 'invalid',
+  });
+  await assert.rejects(bookSignedContract(store, ctx, terms, 'signed1', AbortSignal.abort()), {
+    code: 'aborted',
+  });
+});

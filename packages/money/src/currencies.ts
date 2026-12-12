@@ -1,4 +1,8 @@
 export const currencyRevision: string = '2026-09-17';
+/**
+ * Sales currencies from SIX List One with numeric minor units. Fund, settlement and accounting
+ * codes are excluded: BOV, CHE, CHW, CLF, COU, MXV, USN, UYI, UYW and XAD.
+ */
 export const exponents: Readonly<Record<string, number>> = {
   AED: 2,
   AFN: 2,
@@ -17,7 +21,6 @@ export const exponents: Readonly<Record<string, number>> = {
   BMD: 2,
   BND: 2,
   BOB: 2,
-  BOV: 2,
   BRL: 2,
   BSD: 2,
   BTN: 2,
@@ -26,14 +29,10 @@ export const exponents: Readonly<Record<string, number>> = {
   BZD: 2,
   CAD: 2,
   CDF: 2,
-  CHE: 2,
   CHF: 2,
-  CHW: 2,
-  CLF: 4,
   CLP: 0,
   CNY: 2,
   COP: 2,
-  COU: 2,
   CRC: 2,
   CUP: 2,
   CVE: 2,
@@ -96,7 +95,6 @@ export const exponents: Readonly<Record<string, number>> = {
   MVR: 2,
   MWK: 2,
   MXN: 2,
-  MXV: 2,
   MYR: 2,
   MZN: 2,
   NAD: 2,
@@ -145,17 +143,13 @@ export const exponents: Readonly<Record<string, number>> = {
   UAH: 2,
   UGX: 0,
   USD: 2,
-  USN: 2,
-  UYI: 0,
   UYU: 2,
-  UYW: 4,
   UZS: 2,
   VED: 2,
   VES: 2,
   VND: 0,
   VUV: 0,
   WST: 2,
-  XAD: 2,
   XAF: 0,
   XCD: 2,
   XCG: 2,

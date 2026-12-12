@@ -200,7 +200,9 @@ test('cancellation releases stock, survives a lost refund reply and clears the d
   const restarted = new OrderService(options);
   assert.equal((await restarted.resumeCancellation(ctx, 'order', s)).state, 'cancelled');
   assert.equal((await restarted.resumeCancellation(ctx, 'order', s)).state, 'cancelled');
-  assert.equal((await payments.load(ctx, 'order', s))?.components[0]?.returned, 1);
+  const refunded = await payments.load(ctx, 'order', s);
+  assert.ok(refunded?.components.length);
+  assert.ok(refunded.components.every((component) => component.returned === component.units));
   assert.deepEqual((await store.due(ctx, { queue: 'order_cancellation' }, s)).items, []);
   assert.equal((await inventory.level(ctx, { location: 'west', sku: 'SKU' }, s))?.onHand, 2);
   clock.advance(10000);

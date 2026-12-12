@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
-import { type Context, id } from '@commerceworker/util';
+import { CommerceError, type Context, id } from '@commerceworker/util';
 import {
   type CreditAuthority,
   type CreditRequest,
@@ -254,3 +254,47 @@ for (const approvedFirst of [true, false]) {
     );
   });
 }
+
+test('a writer-lock collision on the last credit is transient and the retry lets exactly one PO win', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'credit-race-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const file = join(dir, 'erp.sqlite');
+  const left = new DatabaseSync(file),
+    right = new DatabaseSync(file);
+  t.after(() => {
+    left.close();
+    right.close();
+  });
+  const first = new SqliteCreditAuthority(left),
+    second = new SqliteCreditAuthority(right);
+  left
+    .prepare('INSERT INTO credit_accounts VALUES (?,?,?,?,?)')
+    .run(ctx.tenant, order.account, order.currency, order.netDays, '10000');
+  const po2 = { ...order, purchaseOrder: 'po2' };
+  const [key1, key2] = await Promise.all(
+    [order, po2].map((po) => creditRequestId(ctx, po.account, po.purchaseOrder, signal)),
+  );
+  right.exec('BEGIN IMMEDIATE');
+  await assert.rejects(first.reserve(ctx, key1!, order, signal), (error: unknown) => {
+    assert.ok(error instanceof CommerceError);
+    assert.equal(error.code, 'transient');
+    assert.equal(error.retry, 'retry');
+    assert.deepEqual(error.cause, { code: 'internal', retry: 'reconcile' });
+    return true;
+  });
+  await assert.rejects(first.release(ctx, key1!, 'b'.repeat(64), signal), { code: 'transient' });
+  right.exec('ROLLBACK');
+  assert.equal(await first.lookup(ctx, key1!, signal), null);
+  const decisions = await Promise.all([
+    first.reserve(ctx, key1!, order, signal),
+    second.reserve(ctx, key2!, po2, signal),
+  ]);
+  assert.deepEqual(decisions.map((d) => d.status).sort(), ['approved', 'declined']);
+  assert.equal(
+    right
+      .prepare('SELECT available FROM credit_accounts WHERE tenant=? AND account=?')
+      .get(ctx.tenant, order.account)?.available,
+    '3000',
+  );
+  assert.deepEqual(await second.lookup(ctx, key1!, signal), decisions[0]);
+});

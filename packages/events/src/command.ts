@@ -4,7 +4,7 @@ import {
   context,
   fields,
   type Id,
-  id,
+  identifier,
   natural,
   requireValid,
 } from '@commerceworker/util';
@@ -29,7 +29,11 @@ export interface Command {
 export function checkedCommand(c: Command): Command {
   fields(c, ['ctx', 'key', 'expected']);
   fields(c.ctx, ['tenant', 'correlation']);
-  return { ctx: Object.freeze(context(c.ctx)), key: id(c.key), expected: natural(c.expected) };
+  return {
+    ctx: Object.freeze(context(c.ctx)),
+    key: identifier(c.key) as Command['key'],
+    expected: natural(c.expected),
+  };
 }
 export type Mutation = Omit<ChangeSet, 'operation' | 'digest' | 'result'> & {
   readonly tenant: Id<'tenant'>;
@@ -113,8 +117,8 @@ export async function runCommand<T extends JsonObject>(
   const { ctx, expected, key } = checkedCommand(command);
   fields(target, ['kind', 'id']);
   const operation = Object.freeze({
-    namespace: id(namespace),
-    target: Object.freeze({ kind: id(target.kind), id: id(target.id) }),
+    namespace: identifier(namespace),
+    target: Object.freeze({ kind: identifier(target.kind), id: identifier(target.id) }),
     key,
   });
   const digest = await commandDigest({ expected, action }, signal);

@@ -8,29 +8,92 @@ interface Rule {
   readonly reason: string;
 }
 
+const runtime = '(node|bun|cloudflare|deno):';
+const builtin =
+  '(assert|async_hooks|buffer|child_process|cluster|crypto|dgram|dns|events|fs|http|http2|https|module|net|os|path|perf_hooks|process|querystring|readline|stream|string_decoder|timers|tls|tty|url|util|v8|vm|worker_threads|zlib)(/[\\w/]*)?';
+const quote = '[\'"`]';
+const nodeOnlyGlobal = '(process|Buffer|Deno|Bun|require|__dirname|__filename)';
+
 const rules: readonly Rule[] = [
   {
-    pattern: /\bfrom\s+['"](node|bun|cloudflare|deno):/,
+    // Static imports and re-exports: `import x from`, `export { x } from`, `export * from`.
+    pattern: new RegExp(`\\bfrom\\s*${quote}(${runtime}|${builtin}${quote})`),
     reason: 'imports a runtime-specific module',
   },
   {
-    pattern: /\bimport\(\s*['"](node|bun|cloudflare|deno):/,
+    // Side-effect imports and dynamic imports, including template literals.
+    pattern: new RegExp(`\\bimport\\s*\\(?\\s*${quote}(${runtime}|${builtin}${quote})`),
     reason: 'imports a runtime-specific module',
   },
   { pattern: /\brequire\s*\(/, reason: 'uses require (ESM only)' },
-  { pattern: /\bprocess\s*\.\s*\w/, reason: 'uses process (Node-only)' },
+  { pattern: /(?<![\w$.#])process\s*(\?\.|\.|\[)/, reason: 'uses process (Node-only)' },
   {
-    pattern: /\bBuffer\s*\.\s*\w|\bnew\s+Buffer\b/,
+    pattern: new RegExp(
+      `\\bglobalThis\\s*(\\?\\.|\\.)\\s*${nodeOnlyGlobal}\\b|\\bglobalThis\\s*(\\?\\.)?\\s*\\[\\s*${quote}${nodeOnlyGlobal}${quote}`,
+    ),
+    reason: 'reads a runtime-specific global through globalThis',
+  },
+  {
+    pattern: /(?<![\w$.#])Buffer\s*(\?\.|\.)\s*\w|\bnew\s+Buffer\b/,
     reason: 'uses Buffer (Node-only); use Uint8Array',
   },
   { pattern: /\b__(dirname|filename)\b/, reason: 'uses __dirname or __filename (CommonJS only)' },
-  { pattern: /\bDeno\s*\./, reason: 'uses the Deno namespace' },
-  { pattern: /\bBun\s*\./, reason: 'uses the Bun namespace' },
+  { pattern: /(?<![\w$.#])Deno\s*(\?\.|\.|\[)/, reason: 'uses the Deno namespace' },
+  { pattern: /(?<![\w$.#])Bun\s*(\?\.|\.|\[)/, reason: 'uses the Bun namespace' },
   {
     pattern: /\bsetImmediate\s*\(/,
     reason: 'uses setImmediate (not in browsers or Workers); use queueMicrotask or setTimeout',
   },
 ];
+
+function violations(code: string): string[] {
+  return rules.filter((rule) => rule.pattern.test(code)).map((rule) => rule.reason);
+}
+
+// Self-test: each rule must still catch the forms it exists for and leave portable code alone.
+const flagged = [
+  "import { readFile } from 'node:fs/promises';",
+  'import fs from "fs";',
+  "export { join } from 'node:path';",
+  "export * from 'bun:sqlite';",
+  "import 'node:process';",
+  "const m = await import('cloudflare:workers');",
+  'const m = await import(`node:crypto`);',
+  "const c = require('x');",
+  'const env = process.env.HOME;',
+  'const env = process?.env;',
+  "const env = process['env'];",
+  'const p = globalThis.process;',
+  "const p = globalThis['process'];",
+  'const p = globalThis?.Deno;',
+  'const b = Buffer.from(bytes);',
+  'const b = new Buffer(4);',
+  'const d = __dirname;',
+  'Deno.exit(1);',
+  'Deno?.exit(1);',
+  'Bun.serve(app);',
+  'Bun?.serve(app);',
+  'setImmediate(run);',
+];
+const portable = [
+  "import { id } from '@commerceworker/util';",
+  "import { schema } from './schema.ts';",
+  'const r = await fetch(url);',
+  'queueMicrotask(run);',
+  'const bytes = new Uint8Array(4);',
+  'this.#process.run();',
+  'const processed = items.length;',
+  'reprocess.run();',
+  'const fromPath = "a";',
+];
+const selfTest = [
+  ...flagged.filter((code) => violations(code).length === 0).map((code) => `missed: ${code}`),
+  ...portable.filter((code) => violations(code).length > 0).map((code) => `flagged: ${code}`),
+];
+if (selfTest.length > 0) {
+  console.error(`Portability check rules failed their self-test:\n${selfTest.join('\n')}`);
+  process.exit(1);
+}
 
 const root = new URL('..', import.meta.url).pathname;
 const packagesDir = join(root, 'packages');
@@ -60,10 +123,8 @@ for (const name of await readdir(packagesDir)) {
       const lines = (await readFile(file, 'utf8')).split('\n');
       lines.forEach((line, index) => {
         const code = withoutComments(line);
-        for (const rule of rules) {
-          if (rule.pattern.test(code))
-            problems.push(`${relative(root, file)}:${index + 1}: ${rule.reason}`);
-        }
+        for (const reason of violations(code))
+          problems.push(`${relative(root, file)}:${index + 1}: ${reason}`);
       });
     }
   }

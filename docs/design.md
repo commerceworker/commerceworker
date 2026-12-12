@@ -1,4 +1,4 @@
-# Commerceworker packages
+# CommerceWorker packages
 
 The workspace implements all fifteen packages under the scope `@commerceworker`. This plan records design targets and illustrative signatures. For the implemented public interfaces, follow the [package index](../README.md#commerceworker).
 
@@ -20,9 +20,9 @@ Every package exports `.`. A plus in the test column adds `/testing` for portabl
 | tax | Tax quote and reconciliation per tax component | TaxProvider, apportionTax | util, money | 5 / +6 |
 | shipping | Time-limited shipping offers | ShippingProvider, ShippingOffer, selectOffer | util, money | 3 / +4 |
 | pricing | Assemble one immutable, expiring quote | PricingProvider, QuoteEngine, Quote, totalQuote | util, money, catalog, promotion, tax, shipping | 12 / +6 |
-| cart | Versioned purchase intent and stable line identity | Cart, CartCommand, decideCart, CartService | util, events | 5 / — |
-| inventory | Location stock, expiring reservations and allocation to an order | InventoryService, StockLevel, Reservation, decideSettlement | util, events | 7 / — |
-| payment | Tokenized authorization, capture, void and refund attempts | PaymentProvider, PaymentService, Refund, decidePayment, decideRefund | util, money, events | 9 / +8 |
+| cart | Versioned purchase intent and stable line identity | Cart, CartCommand, decideCart, CartService | util, events | 6 / — |
+| inventory | Location stock, expiring reservations and allocation to an order | InventoryService, StockLevel, Reservation, decideSettlement | util, events | 8 / — |
+| payment | Tokenized authorization, capture, void and refund attempts | PaymentProvider, PaymentService, Refund, decidePayment, decideRefund | util, money, events | 12 / +8 |
 | fulfillment | Quantities handed over or delivered per order line | Fulfillment, FulfillmentCommand, decideFulfillment | util | 3 / — |
 | order | Immutable commercial snapshot and order-level decisions | Order, OrderService, decideOrder | util, money, events, pricing, fulfillment, inventory, payment | 18 / — |
 | security | Inbound webhook authenticity | WebhookVerifier, WebhookKeySource, VerifiedDelivery | util | 4 / +5 |
@@ -85,9 +85,9 @@ A quote records tenant, cart ID/version, input digest, rules and price-book revi
 **Aggregate decisions.** Pure decisions inspect an immutable snapshot and return the next state plus typed facts, or throw a domain error. Stateful services inject their ports and commit the decision. Illustrative public entry signatures follow.
 
 ```ts
-declare function resolveVariants(rows: readonly Variant[], ids: readonly VariantId[]): readonly Variant[]
+declare function resolveVariants(rows: readonly Variant[], ids: readonly VariantId[], tenant: TenantId, limit?: number): readonly Variant[]
 declare function applyPromotions(lines: readonly EligibleLine[], rules: readonly PromotionRule[], at: number): DiscountAllocation
-declare function apportionTax(bucket: TaxBucket, mode: Rounding): readonly LineAmount[]
+declare function apportionTax(bucket: TaxBucket, mode: Rounding, maxLines?: number, o?: { includedBps?: number; tolerance?: number }): readonly LineAmount[]
 declare function selectOffer(offers: readonly ShippingOffer[], id: OfferId, at: number): ShippingOffer
 declare function totalQuote(lines: readonly PricedLine[], freight: FreightLine): QuoteTotals
 declare class QuoteEngine {
@@ -110,20 +110,26 @@ declare function decideSettlement(r: Reservation, action: Settlement, at: number
 declare function decidePayment(p: Payment, fact: PaymentFact): Decision<Payment>
 declare function decideRefund(r: Refund, fact: RefundFact): Decision<Refund>
 declare class PaymentService {
-  constructor(store: CommerceStore, provider: PaymentProvider, clock: Clock)
+  constructor(store: CommerceStore, provider: PaymentProvider, clock: Clock, limits?: PaymentLimits, options?: PaymentOptions)
   execute(c: Command, action: PaymentAction, signal: AbortSignal): Promise<PaymentResult>
-  reconcile(c: Command, attempt: AttemptId, signal: AbortSignal): Promise<PaymentResult>
+  reconcile(ctx: Context, attempt: AttemptId, signal: AbortSignal, expectedAccount?: AccountId): Promise<PaymentResult>
+  observeExpiry(ctx: Context, attempt: AttemptId, signal: AbortSignal, expectedAccount?: AccountId): Promise<ExpiryObservation>
+  resolve(c: Command, attempt: AttemptId, decision: ManualResolution, signal: AbortSignal): Promise<PaymentResult>
 }
 declare function decideFulfillment(f: Fulfillment, action: FulfillmentCommand): Decision<Fulfillment>
 declare function decideOrder(o: Order, action: OrderCommand): Decision<Order>
 declare class OrderService {
   constructor(o: OrderServiceOptions) // store, clock, limits
   apply(c: Command, id: OrderId, action: OrderCommand, signal: AbortSignal): Promise<Order>
+  checkQuote(quote: Quote, signal: AbortSignal): Promise<void> // placement limits, before payment
 }
 declare class CheckoutService {
   constructor(o: CheckoutOptions) // one shared store, quote engine, payment service, clock, limits
   execute(c: Command, id: CheckoutId, action: CheckoutCommand, signal: AbortSignal): Promise<CheckoutResult>
-  resume(c: Command, id: CheckoutId, signal: AbortSignal): Promise<CheckoutResult>
+  resume(ctx: Context, id: CheckoutId, signal: AbortSignal): Promise<CheckoutResult>
+  recover(ctx: Context, after: string | null, limit: number, signal: AbortSignal): Promise<CheckoutRecoveryPage>
+  recoveryStatus(ctx: Context, id: CheckoutId, signal: AbortSignal): Promise<CheckoutRecoveryStatus | null>
+  quoted(ctx: Context, id: CheckoutId, expectedDigest: string | null, signal: AbortSignal): Promise<Quote | null>
 }
 ```
 
@@ -169,14 +175,17 @@ An order records ordered, allocated, dispatched and delivered quantity per line.
 **Payment**
 ```text
 new ──authorize──► authorizing ──confirmed──► authorized
-authorizing ──challenge──► requires_action ──resume──► authorizing
+authorizing ──challenge──► requires_action ──lookup confirms approval──► authorized
+requires_action ──another challenge──► requires_action
 authorizing / requires_action ──definitive refusal or confirmed cancellation──► failed
 authorized ──capture──► capturing ──confirmed──► captured
 authorized ──void──► voiding ──confirmed──► voided
 capturing / voiding ──confirmed no effect, authorization still live──► authorized
 authorized / capturing / voiding ──processor confirms authorization expired unused──► expired
 ```
-One authorization and one full capture per order in v1. A free order skips payment. Capture and void compete for the same payment version before either processor call. Persist ambiguous outcomes under their pending operation and look them up by stable attempt key. An interaction challenge returns an opaque short-lived reference through a private caller channel.
+Merchant resolution, through `resolve`, settles an attempt that lookup can no longer decide: `authorizing` or `requires_action` moves to `authorized` or `failed`, and `capturing` or `voiding` moves to `captured` or `voided`, or back to `authorized` when the decision is that nothing happened. Only a confirmed expiry of the original approval moves a payment to `expired`. Any other expiry lookup, including a pending, unknown, mismatched, missing or declined reply, leaves the state unchanged.
+
+One authorization and one full capture per order in v1. A free order skips payment. A challenged authorization does not return to `authorizing`: reconciliation looks up the original attempt and moves it from `requires_action` directly to `authorized` or `failed`. Capture and void compete for the same payment version before either processor call. Persist ambiguous outcomes under their pending operation and look them up by stable attempt key. An interaction challenge returns an opaque short-lived reference through a private caller channel.
 
 **Fulfillment**
 ```text
@@ -188,23 +197,24 @@ Use one fulfillment per shipment or digital grant. Each position in its line lis
 
 **Refund**
 ```text
-requested ──reserve refundable balance──► pending ──confirmed──► succeeded
-requested ──withdraw──► cancelled
+[creation] ──reserve refundable balance──► pending ──confirmed──► succeeded
 pending ──definitive refusal──► failed
+pending ──merchant resolution──► succeeded / failed
 ```
 A refund names the original payment components and the number of units to return from each. Checkout creates a component for each discounted merchandise line, one for freight when a shipping service is selected, and one for each additional tax allocation. Included tax stays within the original charge. To refund merchandise and its additional tax together, include both component IDs in the request. [Checkout charge components](../packages/checkout/src/checkout.ts)
 
 For a component worth `minor` across `units`, the cumulative refund for `q` returned units is `floor(minor × q / units)`. Each refund pays the increase from the previous cumulative amount. Three one-unit refunds on a ten-cent line pay 3, 3 and 4 cents. On a one-cent line with two units, the first refund settles locally for zero and consumes one unit. The second pays the cent. [Partial refund tests](../packages/payment/test/payment.test.ts)
 
-The payment service reserves all requested units and records the pending refund in one version-checked commit. A pending refund blocks another refund on any component it touches, even if that component has units left. This keeps its rounding calculation stable while the processor outcome is uncertain. Success moves the reserved units to the returned count. A definitive refusal releases them and preserves the previous count. [Refund allocation](../packages/payment/src/model.ts) · [Reservation and settlement](../packages/payment/src/payment-service.ts)
+The payment service reserves all requested units and records the refund in one version-checked commit. A refund is created directly in the `pending` state. No requested or cancelled refund is ever persisted. A pending refund blocks another refund on any component it touches, even if that component has units left. This keeps its rounding calculation stable while the processor outcome is uncertain. Success moves the reserved units to the returned count. A definitive refusal, or a merchant resolution that it failed, releases them and preserves the previous count. [Refund allocation](../packages/payment/src/model.ts) · [Reservation and settlement](../packages/payment/src/payment-service.ts)
 
 **Inventory reservation**
 ```text
-held ──commit before expiry──► allocated ──dispatch──► consumed
+held ──commit before expiry──► allocated ──dispatch all remaining units──► consumed
+allocated ──partial dispatch──► allocated
 held ──deadline──► expired
-held / allocated ──release before dispatch──► released
+held / allocated ──release──► released
 ```
-Track settlement per line/location slice. Partial dispatch splits a slice with quantities summing to its previous quantity. Allocated stock belongs to a placed order and has no checkout TTL. Held plus allocated cannot exceed on-hand. Free stock excludes live holds and allocations. At the exact expiry instant a hold loses the right to commit. Enforce deadlines at the store's serialization point, including in an expiry/placement race. Maintain a bounded ordered expiry index. Reclaim expired holds touching a stock key in bounded batches before accepting new holds, or return a retryable busy result and a continuation. A delayed sweeper may delay availability but cannot oversell.
+Track settlement per line/location slice. Each slice records its reserved quantity and counters for consumed and released units. A partial dispatch adds to the consumed counter of each named slice, and the reservation stays allocated until every slice is fully consumed. Release frees only the undispatched remainder of each slice and preserves the consumed counts, so an allocation that was partly dispatched can still release the rest. Allocated stock belongs to a placed order and has no checkout TTL. Held plus allocated cannot exceed on-hand. Free stock excludes live holds and allocations. At the exact expiry instant a hold loses the right to commit. Enforce deadlines at the store's serialization point, including in an expiry/placement race. Maintain a bounded ordered expiry index. Reclaim expired holds touching a stock key in bounded batches before accepting new holds, or return a retryable busy result and a continuation. A delayed sweeper may delay availability but cannot oversell.
 
 ## 3. Ports, adapters and conformance
 
@@ -304,7 +314,7 @@ The store linearizes version checks, uniqueness claims, relevant deadlines, all 
 2. Persist a payment attempt with a stable provider key before the external call. Derive keys from tenant, provider account, checkout/payment and step. Use separate keys for authorization, capture, void and each refund. Retain a non-secret vaulted method reference through an app-controlled secure reference boundary. Replay and audit records exclude payment credentials.
 3. Persist the verified processor outcome. A persistent unique claim on (tenant, processor account, external transaction ID, operation kind) prevents adopting one transaction twice. Match amount, currency, account and local attempt. A timed-out request, crash or lost response schedules lookup by the same attempt. Accept late outcomes only through the current operation's guarded transition.
 4. In one local commit, validate live holds and checkout ownership, allocate stock to the order, create the unique order for this checkout, convert the cart and mark checkout complete. A paid checkout requires confirmed authorization, with capture before dispatch. If authorization succeeded after expiry, compensate by voiding, releasing holds and unlocking. If an unexpected capture is confirmed, reconcile and refund before terminal compensation.
-5. Bounded tenant-scoped due scans drive recovery for abandoned attempts, expiry and compensation. Overlapping workers may run the same step. CAS and deterministic provider keys fence writes. Always persist the next recovery marker with the decision it follows. While the external outcome remains unknown, preserve the attempt and expose a pending result. After the submission window closes, recovery uses lookup only. Persistent uncertainty requires merchant reconciliation. Monetary effects, checkout/order linkage and settled reservation identities retain durable uniqueness independently of the general receipt replay window.
+5. Bounded tenant-scoped due scans drive recovery for abandoned attempts, expiry and compensation. Overlapping workers may run the same step. CAS and deterministic provider keys fence writes. Always persist the next recovery marker with the decision it follows. While the external outcome remains unknown, preserve the attempt and expose a pending result. After the submission window closes, recovery uses lookup only. Persistent uncertainty requires merchant reconciliation. Cart, inventory, checkout, order and payment sweeps handle due items one at a time. An abort stops the sweep. Any other failure is reported with the item ID and error code, and the page still advances. An item that cannot progress is rescheduled with a later deadline and a failure count in the same guarded commit. After a bounded number of consecutive failures, the item is parked: it leaves the due queue and is recorded as needing reconciliation. Monetary effects, checkout/order linkage and settled reservation identities retain durable uniqueness independently of the general receipt replay window.
 
 ### When a payment attempt can be submitted again
 
@@ -314,11 +324,12 @@ A recovery worker looks up the original attempt ID. The provider guarantees how 
 |---|---|
 | `missing` before the submission deadline | Submit with the original attempt ID only while the local result is `pending` and submission is still enabled. |
 | `missing` for a checkout authorization after its submission window closes | Mark a pending attempt failed only if lookup **started** at or after the deadline and **finished** before the recorded retention cutoff. A lookup started earlier could have missed an in-flight submission. |
-| `missing` after retention expires | Keep the attempt unresolved. The processor may already have forgotten a successful operation. |
+| `missing` after retention expires | Do not fail the attempt: the processor may already have forgotten a successful operation. Park it for merchant reconciliation: record `attempt.parked`, move it from the recovery queue to the reconciliation queue, and settle it with `resolve`. |
+| A definitive reply whose external transaction is already claimed by another attempt | Park the attempt and raise `ReconciliationRequiredError` (retry class `reconcile`). Retrying cannot settle it. |
 | `pending`, `unknown`, or a lost response | Preserve the local status and schedule another lookup. |
 | `challenge` | If a concurrent lookup recorded uncertainty, a pending attempt can still enter `requires_action` when the challenge arrives. Checkout returns the private continuation reference to the caller. A `missing` lookup leaves the challenge open, even if the lookup began before another worker recorded the challenge. A confirmed approval or decline can still settle that authorization. |
 
-Before applying a definitive outcome, the service matches the tenant, account, payment ID, attempt ID, operation kind, parent reference, currency and amount against the stored attempt. A mismatched reply leaves the attempt unresolved. For a pending attempt, a concurrent lookup can record uncertainty while a definitive reply is in flight. The worker retries local settlement against the newer pending attempt using that reply, up to twice. A terminal attempt keeps its recorded result. [Outcome validation](../packages/payment/src/provider.ts) · [Recovery implementation](../packages/payment/src/payment-service.ts) · [Payment tests](../packages/payment/test/payment.test.ts)
+Before applying a definitive outcome, the service matches the tenant, account, payment ID, attempt ID, operation kind, parent reference, currency and amount against the stored attempt. A mismatched reply leaves the attempt unresolved. A mismatched expiry reply is treated as inconclusive. For a pending attempt, a concurrent lookup can record uncertainty while a definitive reply is in flight. The worker retries local settlement against the newer pending attempt using that reply, up to twice. A terminal attempt keeps its recorded result. [Outcome validation](../packages/payment/src/provider.ts) · [Recovery implementation](../packages/payment/src/payment-service.ts) · [Payment tests](../packages/payment/test/payment.test.ts)
 
 ### Proposed B2B extension for externally managed credit
 
@@ -361,13 +372,22 @@ Audit consumers use two fields on `EventPage`. A non-null `next` means another p
 
 The application authenticates the caller and resolves tenant and merchant account before constructing Context. An untrusted body, cart ID or signature key hint cannot select another tenant. Namespace every snapshot, receipt, stock key, provider request, webhook key, replay marker, event and cursor. Cross-tenant reads look missing. Reject mixed-tenant batches before any provider call. Services accept strict field allowlists at external boundaries, including nested objects. Accept only provider-issued payment tokens or vaulted method handles through the configured integration. Exclude raw PAN, CVV, track data, card forms, arbitrary metadata, headers and provider bodies from public request shapes, persisted events, logs and examples. A brand alone cannot validate token provenance. The application binds trusted tokens to the tenant/provider account before invoking payment.
 
-safeDiagnostic(input: unknown): SafeDiagnostic emits only enumerated operation, error code, retry class and an internally issued opaque correlation ID. Unknown strings and exception messages are dropped. Traces accept bounded low-cardinality fields. Event schemas allow only necessary facts, amounts and opaque references. Customer names, emails, addresses, vaulted tokens and raw processor payloads stay out of durable audit. Store order delivery details behind an application-controlled address reference. Sanitize errors recursively, including cause and serialization, before leaving a provider boundary.
+safeDiagnostic(input: unknown): SafeCause returns only the enumerated error code and retry class. TracedOperation records only an enumerated outcome. Unknown strings and exception messages are dropped. Traces accept bounded low-cardinality fields. Event schemas allow only necessary facts, amounts and opaque references. Customer names, emails, addresses, vaulted tokens and raw processor payloads stay out of durable audit. Store order delivery details behind an application-controlled address reference. Sanitize errors recursively, including cause and serialization, before leaving a provider boundary.
 
 WebhookVerifier supports one documented v1 HMAC-SHA256 envelope. Bind version, endpoint, tenant, signed delivery ID, timestamp and original body bytes with unambiguous length framing and a fixed timestamp unit (integer epoch seconds). Verify using crypto.subtle.verify and scoped, time-valid CryptoKeys before decoding JSON. Enforce a bounded read at ingress as well as the verifier's byte cap. Reject malformed/duplicate signature fields, stale/future timestamps outside skew and wrong endpoints. Merchant-specific vendor signing formats belong in app adapters using their documented byte encodings. After verification, atomically record the delivery identity and normalized effect or durable pending work. A duplicate valid delivery produces its prior outcome. A changed payload with the same signed ID conflicts. Verification alone never consumes the ID. Test old and new keys, duplicate events with different delivery IDs, and out-of-order financial notifications.
 
 ## 4. Errors, limits and performance
 
-CommerceError extends Error and carries a stable code, retry classification and optional sanitized cause. Each domain exports its own typed errors. Examples include CurrencyMismatchError, RoundingError, InvalidTransitionError, VersionConflictError, IdempotencyConflictError, InsufficientStockError, QuoteExpiredError, PaymentDeclinedError, OutcomeUnknownError, VerificationError, CapacityError and AbortedError. Fixed safe messages and bounded field codes are suitable for callers. Programmer mistakes in constructor options throw TypeError or RangeError. An already-created instance is usable. A declined payment is terminal for its attempt. A version conflict requires rereading. An unknown payment outcome requires lookup. Availability or capacity failures may be retried within limits.
+CommerceError extends Error and carries a stable code, retry classification and optional sanitized cause. The cause is reduced to a frozen `{ code, retry }` pair. The original message, stack and any response body are discarded. Each domain exports its own typed errors. Examples include CurrencyMismatchError, RoundingError, InvalidTransitionError, VersionConflictError, IdempotencyConflictError, InsufficientStockError, QuoteExpiredError, PaymentDeclinedError, OutcomeUnknownError, VerificationError, CapacityError and AbortedError. Fixed safe messages and bounded field codes are suitable for callers. Programmer mistakes in constructor options throw TypeError or RangeError. An already-created instance is usable. A declined payment is terminal for its attempt. A version conflict requires rereading. An unknown payment outcome requires lookup. Availability failures may be retried within limits. A capacity failure means a size, count or concurrency limit was reached; repeating the same input does not help, so it is not retried automatically.
+
+| Retry class | Codes | Caller action |
+|---|---|---|
+| `retry` | `transient` | Retry the same command within the deadline. |
+| `reload` | `conflict` | Reread the current version, then decide again. |
+| `reconcile` | `timeout`, `internal`, `reconciliation` | The outcome is unknown, or automatic recovery has stopped (`reconciliation`). Look up the original operation, or have a merchant resolve it, before acting again. |
+| `never` | `invalid`, `capacity`, `verification`, `insufficient_stock`, `idempotency`, `expired`, `closed`, `currency`, `aborted` | Do not retry the same input. |
+
+Any thrown value that is not a CommerceError is reported as `internal`. `safeDiagnostic(error)` returns the same `{ code, retry }` pair for any value. `RetryingOperation(inner, clock, policy)` takes `{ attempts, baseMs, maxMs }`, defaulting to 3 attempts, 100 ms and 1 s. Attempts range from 1 to 10, and a bare number sets attempts alone. It retries only errors in the `retry` class and doubles the delay from `baseMs` up to `maxMs`. It reports a non-CommerceError failure as `internal`.
 
 Proposed configurable defaults follow. Validate limits once in constructors, including coherent combined limits. Pure transforms take a validated optional limits argument where needed. Enforce bounds before allocation, parsing, sorting or external calls.
 
@@ -418,7 +438,7 @@ Each phase must pass the applicable static, source-runtime, packed-runtime, size
 
 ## 7. Reference decisions and approval
 
-| Commerceworker reference | Carry forward | Deliberate change and reason |
+| CommerceWorker reference | Carry forward | Deliberate change and reason |
 |---|---|---|
 | domain/src/events.ts and store/src/exec.ts | Stable event ID and same-transaction append, guarded multi-write rollback | Omit CMS event payloads, Drizzle, D1 and SQL batch types. A portable change set can be committed by an app-owned backend. |
 | cart/src/cart-ticks.ts and ports/src/commerce/carts.ts | Detect stale multi-line changes and expiry racing closure | Omit UI selection, React views, agent state and cart index projections. Fresh line identity fixes the reused-ID hazard at the source. |

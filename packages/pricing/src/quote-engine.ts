@@ -8,14 +8,15 @@ import {
 } from '@commerceworker/money';
 import { applyPromotions } from '@commerceworker/promotion';
 import { type ShippingOffer, type ShippingProvider, selectOffer } from '@commerceworker/shipping';
-import { apportionTax, type TaxLine, type TaxProvider } from '@commerceworker/tax';
+import { apportionTax, maxTaxTolerance, type TaxLine, type TaxProvider } from '@commerceworker/tax';
 import {
   boundedList,
   type Clock,
   CommerceError,
   checkAbort,
-  id,
+  identifier,
   integer,
+  natural,
   requireValid,
   safeDiagnostic,
   TimedOperation,
@@ -45,6 +46,28 @@ export interface QuoteEngineOptions {
   readonly providerTimeoutMs?: number;
   readonly timeoutMs?: number;
   readonly maxConcurrent?: number;
+  /**
+   * Largest accepted difference, in minor units, between a provider's tax amount and its stated
+   * rate applied to the basis: per line for line-rounded buckets, per bucket for invoice-rounded
+   * ones. Default 1, at most 100.
+   */
+  readonly taxTolerance?: number;
+}
+function record(value: unknown): asserts value is object {
+  requireValid(value !== null && typeof value === 'object');
+}
+/** Normalizes untrusted request input. Every refusal is a CommerceError, usually 'invalid'. */
+function normalizeInput(
+  request: QuoteRequest,
+  maxLines: number,
+  maxRules: number,
+  maxQuantity: number,
+): QuoteRequest {
+  try {
+    return normalizeRequest(request, maxLines, maxRules, maxQuantity);
+  } catch (error) {
+    throw error instanceof CommerceError ? error : new CommerceError('invalid', { cause: error });
+  }
 }
 function freeze<T>(value: T): T {
   if (value && typeof value === 'object' && !Object.isFrozen(value)) {
@@ -63,7 +86,7 @@ async function hashBytes(bytes: Uint8Array<ArrayBuffer>, signal: AbortSignal): P
   checkAbort(signal);
   return Array.from(new Uint8Array(hash), (b) => b.toString(16).padStart(2, '0')).join('');
 }
-export function quoteDigest(
+export async function quoteDigest(
   wire: string,
   signal: AbortSignal,
   maxBytes = 1048576,
@@ -105,7 +128,7 @@ function normalizedRequestDigest(input: QuoteRequest, signal: AbortSignal): Prom
     signal,
   );
 }
-export function quoteRequestDigest(
+export async function quoteRequestDigest(
   request: QuoteRequest,
   signal: AbortSignal,
   maxLines = 100,
@@ -113,10 +136,7 @@ export function quoteRequestDigest(
   maxQuantity = 9999,
 ): Promise<string> {
   checkAbort(signal);
-  return normalizedRequestDigest(
-    normalizeRequest(request, maxLines, maxRules, maxQuantity),
-    signal,
-  );
+  return normalizedRequestDigest(normalizeInput(request, maxLines, maxRules, maxQuantity), signal);
 }
 export class QuoteEngine {
   #o: QuoteEngineOptions;
@@ -126,6 +146,7 @@ export class QuoteEngine {
   #offers: number;
   #components: number;
   #ttl: number;
+  #taxTolerance: number;
   #limit: TimedOperation<QuoteRequest, Quote>;
   #provider: TimedOperation<(signal: AbortSignal) => Promise<unknown>, unknown>;
   async #call<T>(call: (signal: AbortSignal) => Promise<T>, signal: AbortSignal): Promise<T> {
@@ -165,26 +186,22 @@ export class QuoteEngine {
       o.timeoutMs ?? 15000,
       o.maxConcurrent ?? 16,
     );
-    this.#lines = integer(o.maxLines ?? 100);
-    this.#rules = integer(o.maxRules ?? 32);
-    this.#quantity = integer(o.maxQuantity ?? 9999);
-    this.#offers = integer(o.maxOffers ?? 16);
-    this.#components = integer(o.maxComponents ?? 8);
-    this.#ttl = integer(o.ttlMs ?? 300000);
+    this.#lines = integer(o.maxLines ?? 100, 1, 10000);
+    this.#rules = integer(o.maxRules ?? 32, 1, 1000);
+    this.#quantity = integer(o.maxQuantity ?? 9999, 1, 1_000_000_000);
+    this.#offers = integer(o.maxOffers ?? 16, 1, 1000);
+    this.#components = integer(o.maxComponents ?? 8, 1, 64);
+    this.#ttl = integer(o.ttlMs ?? 300000, 1, 31 * 24 * 3600 * 1000);
+    this.#taxTolerance = integer(o.taxTolerance ?? 1, 0, maxTaxTolerance);
   }
   async quote(input: QuoteRequest, signal: AbortSignal): Promise<Quote> {
     checkAbort(signal);
-    let snapshot: QuoteRequest;
-    try {
-      snapshot = normalizeRequest(input, this.#lines, this.#rules, this.#quantity);
-    } catch (error) {
-      throw new CommerceError(safeDiagnostic(error).code, { cause: error });
-    }
+    const snapshot = normalizeInput(input, this.#lines, this.#rules, this.#quantity);
     return this.#limit.run(snapshot, signal);
   }
   async #quote(input: QuoteRequest, signal: AbortSignal): Promise<Quote> {
     checkAbort(signal);
-    const at = integer(this.#o.clock.now(), 0);
+    const at = natural(this.#o.clock.now(), 0);
     const {
       ctx,
       currency: code,
@@ -203,36 +220,49 @@ export class QuoteEngine {
     const catalog = resolveVariants(
       await this.#call((s) => this.#o.catalog.variants(freeze(ctx), freeze(ids), s), signal),
       ids,
+      ctx.tenant,
       this.#lines,
     );
     checkAbort(signal);
-    const variants = new Map(
-      catalog.map((v) => {
-        requireValid(v.tenant === ctx.tenant);
-        return [v.id, v];
-      }),
-    );
+    const variants = new Map(catalog.map((v) => [v.id, v]));
     const price = await this.#call(
       (s) => this.#o.prices.quote(freeze({ ctx, currency: code, priceList, at, lines }), s),
       signal,
     );
     checkAbort(signal);
-    requireValid(
-      price.tenant === ctx.tenant && price.priceList === priceList && price.currency === code,
-    );
-    const priceRevision = id(price.revision);
-    let expiresAt = Math.min(integer(at + this.#ttl), integer(price.expiresAt, 0));
+    record(price);
+    const {
+      tenant: priceTenant,
+      priceList: pricedList,
+      currency: pricedCurrency,
+      revision: pricedRevision,
+      expiresAt: priceExpiry,
+      lines: pricedLines,
+    } = price;
+    requireValid(priceTenant === ctx.tenant && pricedList === priceList && pricedCurrency === code);
+    const priceRevision = identifier(pricedRevision);
+    let expiresAt = Math.min(natural(at + this.#ttl, 1), natural(priceExpiry, 0));
     for (const r of rules) {
       if (r.startsAt > at) expiresAt = Math.min(expiresAt, r.startsAt);
       if (r.endsAt > at) expiresAt = Math.min(expiresAt, r.endsAt);
     }
     if (expiresAt <= at) throw new QuoteExpiredError();
-    const prices = uniqueIndex(price.lines, (l) => l.id, this.#lines);
+    const prices = uniqueIndex(
+      pricedLines,
+      (l) => {
+        record(l);
+        return l.id;
+      },
+      this.#lines,
+    );
     requireValid(prices.size === lines.length);
     const gross = lines.map((l) => {
       const p = prices.get(l.id);
-      requireValid(p && p.variantId === l.variantId && p.quantity === l.quantity);
-      const unit = nonnegative(p.unit, code);
+      requireValid(p);
+      const { variantId, quantity, unit: pricedUnit } = p;
+      requireValid(variantId === l.variantId && quantity === l.quantity);
+      record(pricedUnit);
+      const unit = nonnegative(pricedUnit, code);
       const v = variants.get(l.variantId)!;
       return {
         ...l,
@@ -272,16 +302,26 @@ export class QuoteEngine {
       );
       checkAbort(signal);
       const scoped = boundedList(offers, this.#offers).map((o) => {
-        const { tenant, zone: offerZone } = o;
-        requireValid(tenant === ctx.tenant && offerZone === zone);
-        return {
-          id: o.id,
+        record(o);
+        const {
+          id: offerId,
           tenant,
           zone: offerZone,
-          revision: o.revision,
-          expiresAt: o.expiresAt,
-          charge: nonnegative(o.charge, code),
-          taxClass: o.taxClass,
+          revision,
+          expiresAt: offerExpiry,
+          charge,
+          taxClass,
+        } = o;
+        requireValid(tenant === ctx.tenant && offerZone === zone);
+        record(charge);
+        return {
+          id: offerId,
+          tenant,
+          zone: offerZone,
+          revision,
+          expiresAt: offerExpiry,
+          charge: nonnegative(charge, code),
+          taxClass,
         };
       });
       offer = selectOffer(scoped, service, at, this.#offers);
@@ -303,38 +343,72 @@ export class QuoteEngine {
       signal,
     );
     checkAbort(signal);
-    requireValid(tax.tenant === ctx.tenant && tax.policy === policy);
-    const taxRevision = id(tax.revision);
-    expiresAt = Math.min(expiresAt, integer(tax.expiresAt, 0));
+    record(tax);
+    const {
+      tenant: taxTenant,
+      policy: taxPolicy,
+      revision: taxedRevision,
+      expiresAt: taxExpiry,
+      lines: echoedLines,
+      buckets: taxBuckets,
+    } = tax;
+    requireValid(taxTenant === ctx.tenant && taxPolicy === policy);
+    const taxRevision = identifier(taxedRevision);
+    expiresAt = Math.min(expiresAt, natural(taxExpiry, 0));
     const bases = uniqueIndex(taxLines, (l) => l.id, this.#lines + 1);
     function verifiedLine(l: TaxLine): TaxLine {
-      const expected = bases.get(l.id);
+      record(l);
+      const { id: lineId, taxClass, basis } = l;
+      const expected = typeof lineId === 'string' ? bases.get(lineId) : undefined;
+      record(basis);
       requireValid(
         expected &&
-          expected.taxClass === l.taxClass &&
-          nonnegative(l.basis, code).minor === expected.basis.minor,
+          expected.taxClass === taxClass &&
+          nonnegative(basis, code).minor === expected.basis.minor,
       );
       return expected;
     }
-    const echoed = boundedList(tax.lines, this.#lines + 1).map(verifiedLine);
+    const echoed = boundedList(echoedLines, this.#lines + 1).map(verifiedLine);
     requireValid(uniqueIndex(echoed, (l) => l.id, this.#lines + 1).size === bases.size);
+    // Copy each provider bucket once. Amounts are copied and checked by apportionTax.
+    const copies = boundedList(taxBuckets, bases.size * this.#components).map((source) => {
+      record(source);
+      const {
+        jurisdiction,
+        component,
+        taxClass,
+        inclusion,
+        method,
+        rounding,
+        bps,
+        total,
+        lines: bucketLines,
+        amounts: providerAmounts,
+      } = source;
+      requireValid(inclusion === 'included' || inclusion === 'additional');
+      record(total);
+      return {
+        jurisdiction: identifier(jurisdiction),
+        component: identifier(component),
+        taxClass: identifier(taxClass),
+        inclusion,
+        method,
+        rounding,
+        bps: natural(bps, 0, 10000),
+        total: nonnegative(total, code),
+        lines: boundedList(bucketLines, this.#lines + 1).map(verifiedLine),
+        ...(providerAmounts === undefined ? {} : { amounts: providerAmounts }),
+      };
+    });
+    // Rates apply to the pre-tax base: the sum of a class's included rates sets the divisor.
+    const includedBps = new Map<string, number>();
+    for (const b of copies)
+      if (b.inclusion === 'included')
+        includedBps.set(b.taxClass, (includedBps.get(b.taxClass) ?? 0) + b.bps);
     const amounts = new Map<string, { included: bigint; additional: bigint; count: number }>();
     const taxes: TaxDetail[] = [];
     const buckets = new Set<string>();
-    for (const source of boundedList(tax.buckets, bases.size * this.#components)) {
-      const { amounts: providerAmounts } = source;
-      const bucket = {
-        jurisdiction: id(source.jurisdiction),
-        component: id(source.component),
-        taxClass: id(source.taxClass),
-        inclusion: source.inclusion,
-        method: source.method,
-        rounding: source.rounding,
-        bps: source.bps,
-        total: nonnegative(source.total, code),
-        lines: boundedList(source.lines, this.#lines + 1).map(verifiedLine),
-        ...(providerAmounts === undefined ? {} : { amounts: providerAmounts }),
-      };
+    for (const bucket of copies) {
       const key = [bucket.jurisdiction, bucket.component, bucket.taxClass].join('/');
       requireValid(!buckets.has(key));
       buckets.add(key);
@@ -343,7 +417,11 @@ export class QuoteEngine {
         requireValid(++current.count <= this.#components);
         amounts.set(l.id, current);
       }
-      for (const part of apportionTax(bucket, bucket.rounding, this.#lines + 1)) {
+      const parts = apportionTax(bucket, bucket.rounding, this.#lines + 1, {
+        includedBps: includedBps.get(bucket.taxClass) ?? 0,
+        tolerance: this.#taxTolerance,
+      });
+      for (const part of parts) {
         amounts.get(part.id)![bucket.inclusion] += part.amount.minor;
         taxes.push({
           lineId: part.id,
