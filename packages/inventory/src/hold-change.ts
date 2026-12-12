@@ -118,12 +118,26 @@ export async function verifyPreparedHold(
   signal: AbortSignal,
   maxLines = 100,
   maxQuantity = 9999,
+  policy: Readonly<{ ttlMs: number; maxKeys: number; maxLiveSlices: number }> = {
+    ttlMs: 900000,
+    maxKeys: 100,
+    maxLiveSlices: 500,
+  },
 ): Promise<Prepared<Reservation>> {
   checkAbort(signal);
   const result = verifyReservationHold(ctx.tenant, request, prepared.result, maxLines, maxQuantity);
   const limits = { items: 65536, bytes: 1048576 };
   const supplied = encodeCanonicalJson(prepared.change, limits);
-  const change = await prepareHoldChange(store, ctx, result, natural(now), signal);
+  requireValid(result.expiresAt > now && result.expiresAt - now <= natural(policy.ttlMs, 1));
+  const change = await prepareHoldChange(
+    store,
+    ctx,
+    result,
+    natural(now),
+    signal,
+    natural(policy.maxKeys, 1, 500),
+    natural(policy.maxLiveSlices, 1, 600),
+  );
   requireValid(supplied === encodeCanonicalJson(change, limits));
   return { result, change };
 }

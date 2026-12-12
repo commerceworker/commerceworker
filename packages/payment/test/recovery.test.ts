@@ -56,10 +56,16 @@ const inconclusive: Record<
   throws: () => Promise.reject(Error('processor offline')),
   missing: (input) => ({ ...input, status: 'missing' }),
   declined: (input) => ({ ...input, status: 'declined' }),
-  mismatchedId: (input) => ({ ...input, status: 'expired', externalId: 'other' }),
+  mismatchedId: (input) => ({
+    ...input,
+    kind: 'authorize',
+    status: 'expired',
+    externalId: 'other',
+  }),
   mismatchedAccount: (input) => ({
     ...input,
     account: 'elsewhere',
+    kind: 'authorize',
     status: 'expired',
     externalId: 'other',
   }),
@@ -345,9 +351,9 @@ test('absence after the submission window and retention parks the attempt for re
   );
   const pending = await service.execute(c('authorize', 0), auth, s);
   assert.equal(pending.status, 'pending');
-  clock.advance(1998);
+  clock.advance(998);
   assert.equal((await service.reconcile(ctx, pending.attemptId, s)).status, 'pending');
-  clock.advance(1); // 2009: one before submitBefore (1010) + retention (1000)
+  clock.advance(1); // one before the retention cutoff
   assert.deepEqual(await queued(store, 'payment_recovery'), [pending.attemptId]);
   assert.equal((await service.reconcile(ctx, pending.attemptId, s)).status, 'pending');
   clock.advance(1);
@@ -823,4 +829,25 @@ test('absence cannot decline an older attempt without a preparation timestamp', 
   clock.advance(6);
   assert.equal((await service.reconcile(ctx, p.result.attemptId, s)).status, 'pending');
   assert.equal(state.submissions, 0);
+});
+
+test('a restarted processor with shorter retention cannot receive another submission', async () => {
+  const { store, clock, processor } = fixture();
+  let submissions = 0;
+  const provider: PaymentProvider = {
+    retentionMs: 1000,
+    lookup: async (l) => ({ ...l, status: 'missing' }),
+    submit: async (cmd, signal) => {
+      submissions++;
+      await processor.submit(cmd, signal);
+      throw Error('reply lost');
+    },
+  };
+  await using first = new PaymentService(store, provider, clock);
+  const pending = await first.execute(c('start', 0), auth, s);
+  clock.advance(20);
+  await using second = new PaymentService(store, { ...provider, retentionMs: 10 }, clock);
+  await second.reconcile(ctx, pending.attemptId, s);
+  assert.equal(submissions, 1);
+  assert.deepEqual(await queued(store, 'payment_reconciliation'), [pending.attemptId]);
 });

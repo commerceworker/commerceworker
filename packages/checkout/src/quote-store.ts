@@ -43,6 +43,7 @@ export interface PricedQuote {
 }
 
 /** Prices a checkout's cart and persists or reads back the exact quote wire the engine signed. */
+const historicalQuoteBytes = 1048576;
 export class QuoteStore {
   #store: CommerceStore;
   #quotes: Pick<QuoteEngine, 'quote'>;
@@ -80,12 +81,12 @@ export class QuoteStore {
     requireValid(
       row &&
         typeof row.value.wire === 'string' &&
-        row.value.wire.length <= this.#bytes &&
+        row.value.wire.length <= historicalQuoteBytes &&
         x.quoteDigest,
     );
     const wire = row.value.wire;
-    if ((await quoteDigest(wire, signal, this.#bytes)) !== x.quoteDigest) return null;
-    const { quote } = readQuotePayload(wire, x.quoteDigest, this.#bytes);
+    if ((await quoteDigest(wire, signal, historicalQuoteBytes)) !== x.quoteDigest) return null;
+    const { quote } = readQuotePayload(wire, x.quoteDigest, historicalQuoteBytes);
     requireValid(
       quote.tenant === ctx.tenant &&
         quote.cartId === x.cartId &&
@@ -148,6 +149,7 @@ export class QuoteStore {
         q.taxPolicy === request.taxPolicy &&
         q.rulesRevision === request.rulesRevision &&
         (q.service?.id ?? null) === (request.offer ?? request.service) &&
+        (q.service?.service ?? q.service?.id ?? null) === request.service &&
         q.lines.length === cart.lines.length,
     );
     for (const line of q.lines) {

@@ -24,7 +24,13 @@ export type ArchivedQuote = Readonly<
     taxes: readonly MinorValues<Quote['taxes'][number]>[];
     freight: MinorValues<Quote['freight']>;
     totals: MinorValues<Quote['totals']>;
-    service: Readonly<{ id: string; revision: string; taxClass: string; expiresAt: number }> | null;
+    service: Readonly<{
+      service?: string;
+      id: string;
+      revision: string;
+      taxClass: string;
+      expiresAt: number;
+    }> | null;
   }
 >;
 const quoteKeys = [
@@ -96,7 +102,9 @@ export function archiveQuote(
   maxAllocations: number = orderReadCeilings.allocations,
 ): ArchivedQuote {
   fields(q, quoteKeys);
-  requireValid(q.schemaVersion === 1 && q.minorDigits === minorDigits(q.currency));
+  requireValid(
+    q.schemaVersion === 1 && q.minorDigits === minorDigits(q.currency, q.currencyRevision),
+  );
   const amt = (m: Money) => {
     fields(m, ['minor', 'currency']);
     requireValid(m.currency === q.currency && m.minor >= 0n);
@@ -140,7 +148,16 @@ export function archiveQuote(
   const offer = q.service;
   requireValid((offer !== null) === lines.some((l) => l.kind === 'physical'));
   if (offer !== null) {
-    fields(offer, ['id', 'revision', 'zone', 'tenant', 'expiresAt', 'charge', 'taxClass']);
+    fields(offer, [
+      'service',
+      'id',
+      'revision',
+      'zone',
+      'tenant',
+      'expiresAt',
+      'charge',
+      'taxClass',
+    ]);
     requireValid(
       offer.tenant === q.tenant &&
         offer.zone === q.zone &&
@@ -225,6 +242,7 @@ export function archiveQuote(
     service: offer
       ? {
           id: identifier(offer.id),
+          ...(offer.service === undefined ? {} : { service: identifier(offer.service) }),
           revision: identifier(offer.revision),
           taxClass: identifier(offer.taxClass),
           expiresAt: natural(offer.expiresAt),
@@ -288,7 +306,7 @@ export function readArchivedQuote(
   const s = v.service;
   let service: unknown = null;
   if (s !== null) {
-    fields(s, ['id', 'revision', 'taxClass', 'expiresAt']);
+    fields(s, ['service', 'id', 'revision', 'taxClass', 'expiresAt']);
     service = { ...s, zone: v.zone, tenant: v.tenant, charge: freight.charge };
   }
   const quote = archiveQuote(

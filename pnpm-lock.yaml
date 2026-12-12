@@ -143,6 +143,9 @@ importers:
       '@commerceworker/events':
         specifier: workspace:*
         version: link:../../packages/events
+      '@commerceworker/fulfillment':
+        specifier: workspace:*
+        version: link:../../packages/fulfillment
       '@commerceworker/inventory':
         specifier: workspace:*
         version: link:../../packages/inventory

@@ -32,30 +32,16 @@ jobs:
       # success, so required checks still pass. Package READMEs and the guides in docs/ are not
       # documentation-only: `pnpm test` runs their examples. Anything the script cannot classify
       # runs everything.
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
       - id: classify
         env:
           EVENT: ${{ github.event_name }}
           BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
           HEAD: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
-        run: |
-          if [ "$EVENT" = workflow_dispatch ] || ! files=$(git diff --name-only "$BASE" "$HEAD" 2>/dev/null); then
-            echo "code=true" >> "$GITHUB_OUTPUT"
-            echo "readme=true" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          code=false
-          readme=false
-          while IFS= read -r file; do
-            case "$file" in
-              "") ;;
-              packages/*/README.md|docs/*.md) readme=true ;;
-              docs/*|*.md) ;;
-              *) code=true ;;
-            esac
-          done <<< "$files"
-          echo "code=$code" >> "$GITHUB_OUTPUT"
-          echo "readme=$readme" >> "$GITHUB_OUTPUT"
-          printf 'Changed files:\n%s\ncode=%s readme=%s\n' "$files" "$code" "$readme"
+        run: node scripts/classify-changes.ts
 
   check:
     name: Lint, types, portability, size, tests
@@ -117,16 +103,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - env:
-          CHANGES: ${{ needs.changes.result }}
-          CODE: ${{ needs.changes.outputs.code }}
-          RESULT: ${{ needs.runtime.result }}
-        run: |
-          echo "classify=$CHANGES code=$CODE runtime=$RESULT"
-          if [ "$RESULT" = success ]; then exit 0; fi
-          # Skipping is a pass only when classification succeeded and found documentation only.
-          if [ "$RESULT" = skipped ] && [ "$CHANGES" = success ] && [ "$CODE" = false ]; then exit 0; fi
-          exit 1
+      - if: >-
+          always() && needs.runtime.result != 'success' &&
+          !(needs.runtime.result == 'skipped' && needs.changes.result == 'success' && needs.changes.outputs.code == 'false')
+        run: exit 1
 
   dist:
     name: Packed packages on Node, Bun, Deno, workerd and Chrome

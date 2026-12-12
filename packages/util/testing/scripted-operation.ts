@@ -12,7 +12,9 @@ export class ScriptedOperation<I, O> implements Operation<I, O> {
     checkAbort(signal);
     const step = this.#steps.shift();
     if (!step) throw new CapacityError();
-    return step(input, signal);
+    const result = await step(input, signal);
+    checkAbort(signal);
+    return result;
   }
   async close(signal?: AbortSignal): Promise<void> {
     this.#steps = [];

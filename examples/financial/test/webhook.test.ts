@@ -183,3 +183,14 @@ test('an HTTP handler reads a bounded body before verifying it', async () => {
     { code: 'invalid' },
   );
 });
+
+test('body reader bounds empty chunks and does not await a stalled cancel', async () => {
+  const empty = new ReadableStream<Uint8Array>({
+    pull(c) {
+      c.enqueue(new Uint8Array());
+    },
+  });
+  await assert.rejects(readBounded(empty, null, 32, s, { maxChunks: 2 }), { code: 'capacity' });
+  const stuck = new ReadableStream<Uint8Array>({ cancel: () => new Promise<void>(() => {}) });
+  await assert.rejects(readBounded(stuck, '33', 32, s), { code: 'capacity' });
+});

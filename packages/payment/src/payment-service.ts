@@ -27,6 +27,7 @@ import {
   TimedOperation,
 } from '@commerceworker/util';
 import { type Attempt, decodeResult, paymentAttemptId } from './attempt.ts';
+import { authorizationStop } from './authorization-stop.ts';
 import {
   type Action,
   componentCeiling,
@@ -303,24 +304,7 @@ export class PaymentService {
     checkAbort(signal);
     const ctx = context(input),
       id = identifier(attemptId);
-    return this.#store.withinDeadline(async (s) => {
-      const row = await this.#records.attempt(ctx, id, s);
-      requireValid(row && row.value.lookup.kind === 'authorize');
-      if (
-        row.value.stopped ||
-        row.value.result.status === 'succeeded' ||
-        row.value.result.status === 'failed'
-      )
-        return null;
-      return writeEntity(
-        ctx,
-        key('payment_attempt', id),
-        row.version,
-        { ...row.value, stopped: true, vaultId: null },
-        'attempt.submission_stopped',
-        {},
-      );
-    }, signal);
+    return this.#store.withinDeadline((s) => authorizationStop(this.#store, ctx, id, s), signal);
   }
   async #begin(
     c: Command,
@@ -420,9 +404,8 @@ export class PaymentService {
       lookup,
       inputDigest: digest,
       submitBefore: this.#policy.submitBefore(now, deadline),
-      ...(deadline === undefined
-        ? {}
-        : { preparedAt: now, missingUntil: this.#policy.missingUntil(now) }),
+      preparedAt: now,
+      missingUntil: this.#policy.missingUntil(now),
       vaultId: a.kind === 'authorize' ? a.vaultId : null,
       lines,
       result,
@@ -595,11 +578,12 @@ export class PaymentService {
           const latest = await this.#records.attempt(ctx, original.attemptId, s);
           requireValid(latest);
           if (latest.version !== version) return latest.value.result;
-          if (this.#policy.now() < a.submitBefore) {
+          const submitBefore = Math.min(a.submitBefore, this.#policy.retainedUntil(a));
+          if (this.#policy.now() < submitBefore) {
             const command = processorCommand({
               ...original,
               vaultId: a.vaultId,
-              submitBefore: a.submitBefore,
+              submitBefore,
             });
             try {
               reply = outcome(await this.#processor.submit(command, s), original);

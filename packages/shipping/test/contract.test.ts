@@ -129,7 +129,7 @@ test('shipping table stores the same offer identity used for uniqueness', async 
       },
       signal,
     );
-    assert.deepEqual(offers, [{ ...offer, id: 'air' }]);
+    assert.deepEqual(offers, [{ ...offer, id: 'air', service: 'air' }]);
     assert.equal(reads, 1);
   } finally {
     await table.close(signal);
@@ -245,7 +245,7 @@ test('the shipping table returns every offer for a service in offer ID order', a
       offers.map((o) => o.id),
       ['a', 'b'],
     );
-    assert.ok(offers.every((o) => !('service' in o)));
+    assert.ok(offers.every((o) => o.service === request.service));
     await assert.rejects(table.quote({ ...request, zone: 'not valid' }, signal), {
       code: 'invalid',
     });

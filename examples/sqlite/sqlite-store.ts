@@ -50,6 +50,7 @@ const defaults = {
   entities: 512,
   facts: 512,
   page: 200,
+  pageBytes: 16777216,
   replayMs: 604800000,
 };
 type Limits = typeof defaults;
@@ -63,6 +64,7 @@ const ceilings: Limits = {
   entities: 65536,
   facts: 65536,
   page: 10000,
+  pageBytes: 67108864,
   replayMs: 31536000000,
 };
 function limits(input: Partial<Limits>): Limits {
@@ -212,15 +214,42 @@ export class SqliteCommerceStore implements CommerceStore, EventReader {
       const anchor = after === null ? 0 : natural(pos[0], 1);
       const rows = this.#db
         .prepare(
-          'SELECT sequence,CASE WHEN octet_length(event)<=? THEN event END AS event FROM commerce_events WHERE tenant=? AND sequence>=? ORDER BY sequence LIMIT ?',
+          'SELECT sequence,octet_length(event) AS bytes,CASE WHEN octet_length(event)<=? THEN event END AS event FROM commerce_events WHERE tenant=? AND sequence>=? ORDER BY sequence LIMIT ?',
         )
-        .all(storedRowCeiling, tenant, anchor, limit + (anchor ? 2 : 1));
-      if (anchor) requireValid(rows.shift()?.sequence === anchor);
-      const items = rows.slice(0, limit).map((r) => storedEvent(r.event, tenant, r.sequence));
+        .iterate(
+          Math.min(this.#limits.pageBytes, storedRowCeiling),
+          tenant,
+          anchor,
+          limit + (anchor ? 2 : 1),
+        );
+      const items: DomainEvent[] = [];
+      let bytes = 0,
+        more = false,
+        found = !anchor;
+      for (const row of rows) {
+        if (!found) {
+          requireValid(row.sequence === anchor);
+          found = true;
+          continue;
+        }
+        if (items.length === limit) {
+          more = true;
+          break;
+        }
+        const size = natural(row.bytes, 0, storedRowCeiling);
+        if (bytes + size > this.#limits.pageBytes) {
+          if (!items.length) throw new CapacityError();
+          more = true;
+          break;
+        }
+        bytes += size;
+        items.push(storedEvent(row.event, tenant, row.sequence));
+      }
+      requireValid(found);
       const checkpoint = items.length
         ? JSON.stringify([tenant, '', items[items.length - 1]!.sequence])
         : after;
-      return { items, checkpoint, next: rows.length > limit ? checkpoint : null };
+      return { items, checkpoint, next: more ? checkpoint : null };
     });
   }
   async due(input: Context, query: DueQuery, s: AbortSignal): Promise<Page<EntityKey>> {

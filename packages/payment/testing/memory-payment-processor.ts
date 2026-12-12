@@ -113,7 +113,12 @@ export class MemoryPaymentProcessor implements PaymentProvider {
     requireValid(minor > 0n);
     if (l.kind === 'authorize') {
       if (this.#mode === 'challenge')
-        reply = { ...l, status: 'challenge', challengeRef: `action_${externalId}` };
+        reply = {
+          ...l,
+          kind: 'authorize',
+          status: 'challenge',
+          challengeRef: `action_${externalId}`,
+        };
       if (this.#mode === 'approve') {
         reply = { ...l, status: 'succeeded', externalId };
         this.#funds.set(this.#key(l, externalId), {
@@ -181,7 +186,12 @@ export class MemoryPaymentProcessor implements PaymentProvider {
     const f = this.#funds.get(this.#key(l, e.outcome.externalId));
     requireValid(f && f.state === 'authorized');
     f.state = 'expired';
-    e.outcome = { ...lookupInput(e.outcome), status: 'expired', externalId: e.outcome.externalId };
+    e.outcome = {
+      ...lookupInput(e.outcome),
+      kind: 'authorize',
+      status: 'expired',
+      externalId: e.outcome.externalId,
+    };
   }
   /** Fixture: lookups for this attempt answer `pending` or `unknown` until reset with `null`. */
   answerLookups(input: AttemptLookup, answer: 'pending' | 'unknown' | null): void {

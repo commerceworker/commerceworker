@@ -310,6 +310,7 @@ export class QuoteEngine {
         record(o);
         const {
           id: offerId,
+          service: offerService,
           tenant,
           zone: offerZone,
           revision,
@@ -317,10 +318,15 @@ export class QuoteEngine {
           charge,
           taxClass,
         } = o;
-        requireValid(tenant === ctx.tenant && offerZone === zone);
+        requireValid(
+          tenant === ctx.tenant &&
+            offerZone === zone &&
+            (offerService === undefined ? offerId : offerService) === service,
+        );
         record(charge);
         return {
           id: offerId,
+          service,
           tenant,
           zone: offerZone,
           revision,

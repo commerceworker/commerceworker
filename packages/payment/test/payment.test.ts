@@ -436,7 +436,12 @@ for (const lateStatus of ['succeeded', 'declined', 'missing'] as const) {
               ? { ...input, status: lateStatus, externalId: 'approval' }
               : { ...input, status: lateStatus };
           }
-          return { ...input, status: 'challenge', challengeRef: 'private_action' };
+          return {
+            ...input,
+            kind: 'authorize',
+            status: 'challenge',
+            challengeRef: 'private_action',
+          };
         },
         submit: async () => {
           submissions++;
@@ -477,7 +482,12 @@ test('authorization expiry is scoped to the original approval and fenced against
       lookup: async (input, s) => {
         const r = await provider.lookup(input, s);
         return expired && input.kind === 'authorize' && r.externalId
-          ? { ...r, status: 'expired', externalId: wrong ? 'wrong' : r.externalId }
+          ? {
+              ...r,
+              kind: 'authorize',
+              status: 'expired',
+              externalId: wrong ? 'wrong' : r.externalId,
+            }
           : r;
       },
     },
@@ -670,7 +680,7 @@ for (const kind of ['capture', 'void'] as const) {
         expiryLookup.resolve();
         await releaseLookup.promise;
         assert.equal(reply.status, 'succeeded');
-        return { ...input, status: 'expired', externalId: reply.externalId };
+        return { ...input, kind: 'authorize', status: 'expired', externalId: reply.externalId };
       },
       submit: async (input, signal) => {
         assert.equal(input.kind, kind);

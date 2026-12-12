@@ -1,7 +1,9 @@
 // Fails when package source uses anything outside the web-standard globals every supported runtime
 // shares: Node, Deno, Bun, Cloudflare Workers and browsers. Run with `pnpm check:portability`.
+
 import { readdir, readFile } from 'node:fs/promises';
 import { join, relative } from 'node:path';
+import { createScanner, SyntaxKind } from 'typescript/unstable/ast';
 
 interface Rule {
   readonly pattern: RegExp;
@@ -57,6 +59,8 @@ const flagged = [
   "export { join } from 'node:path';",
   "export * from 'bun:sqlite';",
   "import 'node:process';",
+  '/* setup */ process.cwd()',
+  "const url = 'https://example.invalid'; Buffer.from(body)",
   "import(\n'node:crypto'\n)",
   "export * from\n'fs';",
   "const m = await import('cloudflare:workers');",
@@ -89,8 +93,12 @@ const portable = [
   'const fromPath = "a";',
 ];
 const selfTest = [
-  ...flagged.filter((code) => violations(code).length === 0).map((code) => `missed: ${code}`),
-  ...portable.filter((code) => violations(code).length > 0).map((code) => `flagged: ${code}`),
+  ...flagged
+    .filter((code) => violations(withoutComments(code)).length === 0)
+    .map((code) => `missed: ${code}`),
+  ...portable
+    .filter((code) => violations(withoutComments(code)).length > 0)
+    .map((code) => `flagged: ${code}`),
 ];
 if (selfTest.length > 0) {
   console.error(`Portability check rules failed their self-test:\n${selfTest.join('\n')}`);
@@ -108,12 +116,18 @@ async function* sourceFiles(dir: string): AsyncGenerator<string> {
   }
 }
 
-function withoutComments(line: string): string {
-  const trimmed = line.trimStart();
-  if (trimmed.startsWith('//') || trimmed.startsWith('*') || trimmed.startsWith('/*')) return '';
-  return line.replace(/\/\/.*$/, '');
+function withoutComments(source: string): string {
+  const scanner = createScanner(false, undefined, source);
+  let result = '';
+  for (let token = scanner.scan(); token !== SyntaxKind.EndOfFile; token = scanner.scan()) {
+    const text = scanner.getTokenText();
+    result +=
+      token === SyntaxKind.SingleLineCommentTrivia || token === SyntaxKind.MultiLineCommentTrivia
+        ? text.replace(/[^\n]/g, ' ')
+        : text;
+  }
+  return result;
 }
-
 const problems: string[] = [];
 let checked = 0;
 for (const name of await readdir(packagesDir)) {
@@ -122,8 +136,7 @@ for (const name of await readdir(packagesDir)) {
     if (!entry.isDirectory() || (entry.name !== 'src' && entry.name !== 'testing')) continue;
     for await (const file of sourceFiles(join(packageDir, entry.name))) {
       checked++;
-      const lines = (await readFile(file, 'utf8')).split('\n');
-      const code = lines.map(withoutComments).join('\n');
+      const code = withoutComments(await readFile(file, 'utf8'));
       for (const rule of rules) {
         for (const match of code.matchAll(new RegExp(rule.pattern, 'g'))) {
           const line = code.slice(0, match.index).split('\n').length;

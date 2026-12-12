@@ -4,6 +4,7 @@
   "type": "module",
   "dependencies": {
     "@commerceworker/util": "workspace:*",
+    "@commerceworker/fulfillment": "workspace:*",
     "@commerceworker/events": "workspace:*",
     "@commerceworker/order": "workspace:*",
     "@commerceworker/payment": "workspace:*",

@@ -29,6 +29,9 @@ test('wire amounts, decimal precision, ISO codes and explicit bounds', () => {
     assert.deepEqual(decodeMoney(encodeMoney(m)), m);
   }
   assert.equal(minorDigits(usd), 2);
+  assert.equal(minorDigits(currency('CLF'), '2026-09-17'), 4);
+  assert.throws(() => minorDigits(usd, 'unpublished'), { code: 'currency' });
+  assert.throws(() => minorDigits(usd, '__proto__'), { code: 'currency' });
   assert.equal(add(money(1n, usd), money(2n, usd)).minor, 3n);
   for (const code of ['usd', 'XXX', 'toString', 'ABC']) assert.throws(() => currency(code));
   for (const s of ['1.000', '1e3', 'NaN', '01', '1.', '1'.repeat(30)])

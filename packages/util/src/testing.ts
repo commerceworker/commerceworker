@@ -1,3 +1,4 @@
+import { checkAbort } from './check-abort.ts';
 import { CommerceError } from './commerce-error.ts';
 
 export * from '../testing/manual-clock.ts';
@@ -58,12 +59,42 @@ export async function testClock(
 }
 /** Operation contract: one result per call, signal reaches the inner call, pre-abort refused. */
 export async function testOperation(
-  op: Operation<number, number>,
+  implementation:
+    | Operation<number, number>
+    | ((inner: Operation<number, number>) => Operation<number, number>),
   signal: AbortSignal,
 ): Promise<void> {
+  checkAbort(signal);
+  const entered = Promise.withResolvers<AbortSignal>();
+  const release = Promise.withResolvers<void>();
+  const op =
+    typeof implementation === 'function'
+      ? implementation({
+          run: async (n, s) => {
+            checkAbort(s);
+            if (n === 9) {
+              entered.resolve(s);
+              await release.promise;
+            }
+            return n;
+          },
+        })
+      : implementation;
   check((await op.run(7, signal)) === 7, 'echo');
   check((await op.run(8, signal)) === 8, 'one result per call');
   check((await code(op.run(7, AbortSignal.abort()))) === 'aborted', 'pre-aborted call');
+  if (typeof implementation === 'function') {
+    const controller = new AbortController();
+    const pending = code(op.run(9, AbortSignal.any([signal, controller.signal])));
+    try {
+      const observed = await Promise.race([entered.promise, pending.then(() => undefined)]);
+      controller.abort();
+      check(observed?.aborted, 'abort reaches pending inner call');
+    } finally {
+      release.resolve();
+    }
+    check((await pending) === 'aborted', 'abort during call');
+  }
 }
 /** TraceSink contract: allowlisted attributes, bounded buffer with drop count, detached reads. */
 export function testTraceSink(

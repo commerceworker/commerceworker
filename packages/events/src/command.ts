@@ -112,6 +112,7 @@ export async function runCommand<T extends JsonObject>(
   decode: (result: JsonObject) => T,
   signal: AbortSignal,
   namespace: string = target.kind,
+  digestLimits?: { readonly items?: number; readonly bytes?: number },
 ): Promise<T> {
   checkAbort(signal);
   const { ctx, expected, key } = checkedCommand(command);
@@ -121,7 +122,7 @@ export async function runCommand<T extends JsonObject>(
     target: Object.freeze({ kind: identifier(target.kind), id: identifier(target.id) }),
     key,
   });
-  const digest = await commandDigest({ expected, action }, signal);
+  const digest = await commandDigest({ expected, action }, signal, digestLimits);
   function replay(receipt: CommitReceipt): T {
     requireValid(
       receipt.operation.namespace === operation.namespace &&
@@ -140,7 +141,9 @@ export async function runCommand<T extends JsonObject>(
     checkAbort(signal);
     const { tenant, ...atomic } = change;
     requireValid(tenant === ctx.tenant);
-    return replay(await store.commit(ctx, { ...atomic, result, operation, digest }, signal));
+    const receipt = await store.commit(ctx, { ...atomic, result, operation, digest }, signal);
+    checkAbort(signal);
+    return replay(receipt);
   } catch (error) {
     checkAbort(signal);
     const concurrent = await store.receipt(ctx, operation, signal);

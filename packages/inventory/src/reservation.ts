@@ -20,6 +20,19 @@ export type HoldLine =
 export type HoldRequest = Readonly<{ id: string; checkoutId: string; lines: readonly HoldLine[] }>;
 export type ReservationSlice = StockRef &
   Readonly<{ lineId: string; quantity: number; consumed: number; released: number }>;
+export function sliceKey(line: Pick<ReservationSlice, 'lineId' | 'location'>): string {
+  return `${line.lineId}/${line.location}`;
+}
+export function readReservation(
+  value: unknown,
+  tenant: string,
+  id: string,
+  version: number,
+): Reservation {
+  const r = decodeReservation(value);
+  requireValid(r.id === id && r.tenant === tenant && r.version === version);
+  return r;
+}
 export function remainingReservationQuantity(
   slice: Pick<ReservationSlice, 'quantity' | 'consumed' | 'released'>,
 ): number {
@@ -188,13 +201,11 @@ export function verifyReservationHold(
       held.state === 'held',
   );
   const physical = new Map(
-    expected.lines
-      .filter((line) => line.kind === 'physical')
-      .map((line) => [`${line.lineId}/${line.location}`, line]),
+    expected.lines.filter((line) => line.kind === 'physical').map((line) => [sliceKey(line), line]),
   );
   requireValid(physical.size === held.slices.length);
   for (const slice of held.slices) {
-    const line = physical.get(`${slice.lineId}/${slice.location}`);
+    const line = physical.get(sliceKey(slice));
     requireValid(line && line.sku === slice.sku && line.quantity === slice.quantity);
   }
   return held;
@@ -236,9 +247,9 @@ export function decideSettlement(
           a.orderId === r.orderId &&
           (a.lines.length > 0 || r.slices.length === 0),
       );
-      const moves = new Map(a.lines.map((l) => [`${l.lineId}/${l.location}`, l.quantity]));
+      const moves = new Map(a.lines.map((l) => [sliceKey(l), l.quantity]));
       const slices = r.slices.map((s) => {
-        const k = `${s.lineId}/${s.location}`,
+        const k = sliceKey(s),
           q = moves.get(k) ?? 0;
         moves.delete(k);
         return { ...s, consumed: natural(s.consumed + q, 0, s.quantity) };
