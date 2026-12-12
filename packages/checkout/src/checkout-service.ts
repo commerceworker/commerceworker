@@ -15,7 +15,7 @@ import {
   writeEntity,
 } from '@commerceworker/events';
 import { type InventoryService, verifyPreparedHold } from '@commerceworker/inventory';
-import type { OrderService } from '@commerceworker/order';
+import { type OrderService, verifyCheckoutPlacement } from '@commerceworker/order';
 import {
   type PaymentService,
   paymentAttemptId,
@@ -125,6 +125,7 @@ export class CheckoutService {
   #compensator: CheckoutCompensator;
   #recovery: CheckoutRecovery;
   #inventory: InventoryService;
+  #holdPolicy: InventoryService['holdPolicy'];
   #payments: PaymentService;
   #orders: OrderService;
   #clock: Clock;
@@ -159,6 +160,12 @@ export class CheckoutService {
     integer(o.payments.maxComponents);
     integer(o.payments.retentionMs);
     this.#inventory = o.inventory;
+    const policy = o.inventory.holdPolicy;
+    this.#holdPolicy = {
+      ttlMs: integer(policy?.ttlMs ?? 900000, 1, 2592000000),
+      maxKeys: integer(policy?.maxKeys ?? 100, 1, 500),
+      maxLiveSlices: integer(policy?.maxLiveSlices ?? 500, 1, 600),
+    };
     this.#payments = o.payments;
     this.#orders = o.orders;
     this.#clock = o.clock;
@@ -461,10 +468,11 @@ export class CheckoutService {
       ctx,
       request,
       hold,
-      now,
+      natural(this.#clock.now()),
       active,
       request.lines.length,
       this.#cart.maxQuantity,
+      this.#holdPolicy,
     );
     const deadline = Math.min(x.deadline, q.expiresAt, held.expiresAt, cart.result.expiresAt);
     requireValid(now < deadline && (q.totals.payable.minor === 0n) === (a.method === null));
@@ -616,12 +624,22 @@ export class CheckoutService {
       }
       return save('place', async (active) => {
         const q = await this.#quote(ctx, x, active);
-        const order = await this.#orders.preparePlacement(
+        const prepared = await this.#orders.preparePlacement(
           { ctx, key: id('place_order'), expected: 0 },
           x.id,
-          { checkoutId: x.id, reservationId: x.id, quote: q },
+          { checkoutId: x.id, reservationId: x.id, quote: structuredClone(q) },
           active,
           payment?.version ?? 0,
+        );
+        const order = await verifyCheckoutPlacement(
+          this.#store,
+          ctx,
+          x.id,
+          q,
+          payment,
+          prepared,
+          this.#clock,
+          active,
         );
         const cart = await this.#store.load(ctx, key('cart', x.cartId), active);
         requireValid(cart && x.cartVersion !== null);

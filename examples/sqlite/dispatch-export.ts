@@ -4,19 +4,13 @@ import {
   IdempotencyConflictError,
   VersionConflictError,
 } from '@commerceworker/events';
-import {
-  type Context,
-  checkAbort,
-  context,
-  fields,
-  identifier,
-  requireValid,
-} from '@commerceworker/util';
+import { type Context, checkAbort, context, requireValid } from '@commerceworker/util';
 import type {
   DispatchExport,
   DispatchNotice,
   ShipmentReceiver,
 } from '../post-purchase/dispatch-export.ts';
+import { checkedNotice } from '../post-purchase/shipment-notice.ts';
 import { sqliteGuarded, sqliteTransaction } from './sqlite-errors.ts';
 
 export class SqliteShipmentReceiver implements ShipmentReceiver {
@@ -38,18 +32,14 @@ export class SqliteShipmentReceiver implements ShipmentReceiver {
 
   async recordDispatch(notice: DispatchNotice, signal: AbortSignal): Promise<void> {
     checkAbort(signal);
-    fields(notice, ['creditCommitment', 'tenant', 'orderId', 'fulfillmentId', 'lines']);
-    const { creditCommitment, lines } = notice;
-    const identity = [
-      identifier(notice.tenant),
-      identifier(notice.orderId),
-      identifier(notice.fulfillmentId),
-    ] as const;
+    const { creditCommitment, lines, tenant, orderId, fulfillmentId } = checkedNotice(notice);
+    const identity = [tenant, orderId, fulfillmentId] as const;
     const onAccount = creditCommitment !== undefined;
-    requireValid(!onAccount || typeof creditCommitment === 'string');
     const table = onAccount ? 'po_invoice_shipments' : 'invoice_shipments';
     const column = onAccount ? 'payload' : 'lines';
-    const payload = encodeCanonicalJson(onAccount ? { creditCommitment, lines } : lines);
+    const payload = encodeCanonicalJson(onAccount ? { creditCommitment, lines } : lines, {
+      items: 8192,
+    });
     sqliteTransaction(this.#db, () => {
       const inserted = this.#db
         .prepare(`INSERT INTO ${table} VALUES (?, ?, ?, ?)

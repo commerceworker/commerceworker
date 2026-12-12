@@ -1,5 +1,6 @@
 import {
   boundedList,
+  CapacityError,
   type Clock,
   CommerceError,
   type Context,
@@ -54,6 +55,8 @@ export class WebhookVerifier {
   #keys: WebhookKeySource;
   #clock: Clock;
   #body: number;
+  #buffered = 0;
+  #concurrency: number;
   #max: number;
   #skew: number;
   #calls: TimedOperation<(s: AbortSignal) => Promise<VerifiedDelivery>, VerifiedDelivery>;
@@ -69,11 +72,12 @@ export class WebhookVerifier {
     this.#body = integer(limits.bodyBytes ?? 262144, 1, 16 * 1024 * 1024);
     this.#max = integer(limits.candidates ?? 2, 1, 64);
     this.#skew = integer(limits.skewSeconds ?? 300, 0, 86400);
+    this.#concurrency = integer(limits.concurrency ?? 16);
     this.#calls = new TimedOperation(
       { run: (call, s) => call(s) },
       clock,
       limits.timeoutMs ?? 5000,
-      limits.concurrency ?? 16,
+      this.#concurrency,
     );
   }
   /**
@@ -89,23 +93,29 @@ export class WebhookVerifier {
     signal: AbortSignal,
   ): Promise<VerifiedDelivery> {
     checkAbort(signal);
-    let ctx: Context;
-    let h: SignatureFields;
-    let copy: Uint8Array<ArrayBuffer>;
+    if (this.#buffered >= this.#concurrency) throw new CapacityError();
+    this.#buffered++;
     try {
-      ctx = Object.freeze(context(input));
-      identifier(endpoint);
-      h = signature(header);
-      requireValid(body instanceof Uint8Array && body.byteLength <= this.#body);
-      copy = new Uint8Array(body);
-    } catch {
-      throw new VerificationError();
-    }
-    try {
-      return await this.#calls.run((s) => this.#verify(ctx, endpoint, copy, h, s), signal);
-    } catch (error) {
-      checkAbort(signal);
-      throw deny(error);
+      let ctx: Context;
+      let h: SignatureFields;
+      let copy: Uint8Array<ArrayBuffer>;
+      try {
+        ctx = Object.freeze(context(input));
+        identifier(endpoint);
+        h = signature(header);
+        requireValid(body instanceof Uint8Array && body.byteLength <= this.#body);
+        copy = new Uint8Array(body);
+      } catch {
+        throw new VerificationError();
+      }
+      try {
+        return await this.#calls.run((s) => this.#verify(ctx, endpoint, copy, h, s), signal);
+      } catch (error) {
+        checkAbort(signal);
+        throw deny(error);
+      }
+    } finally {
+      this.#buffered--;
     }
   }
   #now(): number {

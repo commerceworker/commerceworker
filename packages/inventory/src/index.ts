@@ -19,6 +19,7 @@ export {
   type Settlement,
   verifyReservationHold,
 } from './reservation.ts';
+export { storedSettlement } from './settlement-change.ts';
 export {
   availableStock,
   type HeldStock,

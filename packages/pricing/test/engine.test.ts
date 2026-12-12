@@ -460,3 +460,15 @@ test('a request can choose among several offers for its service', async () => {
     code: 'invalid',
   });
 });
+
+test('a selected offer must belong to the requested service', async () => {
+  const { options, request } = fixture();
+  await using engine = new QuoteEngine({
+    ...options,
+    shipping: {
+      quote: async (...args) =>
+        (await options.shipping.quote(...args)).map((o) => ({ ...o, service: 'air' })),
+    },
+  });
+  await assert.rejects(engine.quote(request, signal), { code: 'invalid' });
+});

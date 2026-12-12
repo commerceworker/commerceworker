@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { type TestContext, test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
+import { fileURLToPath } from 'node:url';
 import { CartService } from '@commerceworker/cart';
 import type { ChangeSet } from '@commerceworker/events';
 import { testCommerceStore, testEventReader } from '@commerceworker/events/testing';
@@ -60,20 +61,37 @@ test('two independently opened connections satisfy store and event-reader contra
   await first.commit(ctx, change('B'), s);
   await testEventReader(first, ctx, s);
 });
+test('event reader resumes from a byte-limited page and refuses a single oversized event', async (t) => {
+  const file = await database(t);
+  await using writer = new SqliteCommerceStore(file);
+  await writer.commit(ctx, change('A'), s);
+  await writer.commit(ctx, change('B'), s);
+  const db = new DatabaseSync(file);
+  let bytes: number;
+  try {
+    const row = db.prepare('SELECT MAX(octet_length(event)) AS bytes FROM commerce_events').get();
+    bytes = Number(row?.bytes);
+  } finally {
+    db.close();
+  }
+  await using reader = new SqliteCommerceStore(file, { pageBytes: bytes });
+  const first = await reader.read(ctx, null, 10, s);
+  assert.equal(first.items.length, 1);
+  assert.ok(first.next);
+  const second = await reader.read(ctx, first.next, 10, s);
+  assert.equal(second.items.length, 1);
+  assert.equal(second.next, null);
+  assert.notEqual(first.items[0]?.eventId, second.items[0]?.eventId);
+  await using small = new SqliteCommerceStore(file, { pageBytes: 1 });
+  await assert.rejects(small.read(ctx, null, 10, s), { code: 'capacity' });
+});
 test('another process commits and exits before returning its receipt; replay recovers it', async (t) => {
   const file = await database(t),
     c = change('A');
   const child = spawnSync(
     process.execPath,
     [
-      '--input-type=module',
-      '-e',
-      `
- import {SqliteCommerceStore} from ${JSON.stringify(new URL('../sqlite-store.ts', import.meta.url).href)};
- const store=new SqliteCommerceStore(process.argv[1]);
- await store.commit(JSON.parse(process.argv[2]),JSON.parse(process.argv[3]),new AbortController().signal);
- process.exit(75);
- `,
+      fileURLToPath(new URL('./commit-and-exit.ts', import.meta.url)),
       file,
       JSON.stringify(ctx),
       JSON.stringify(c),

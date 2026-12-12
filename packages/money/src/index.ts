@@ -7,7 +7,7 @@ import {
   natural,
   requireValid,
 } from '@commerceworker/util';
-import { exponents, fundExponents } from './currencies.ts';
+import { currencyRevision, currencyTables, exponents } from './currencies.ts';
 import { CurrencyMismatchError } from './currency-mismatch-error.ts';
 
 export { currencyRevision } from './currencies.ts';
@@ -69,7 +69,9 @@ function read(value: Money): { currency: unknown; minor: unknown } {
 export function currency(code: string): Currency {
   if (
     typeof code !== 'string' ||
-    !(Object.hasOwn(exponents, code) || Object.hasOwn(fundExponents, code))
+    !Object.values(currencyTables).some((tables) =>
+      tables.some((table) => Object.hasOwn(table, code)),
+    )
   )
     throw new CommerceError('currency');
   return code as Currency;
@@ -80,9 +82,16 @@ export function saleCurrency(code: string): Currency {
     throw new CommerceError('currency');
   return code as Currency;
 }
-export function minorDigits(code: Currency): number {
-  const known = currency(code);
-  return (Object.hasOwn(exponents, known) ? exponents[known] : fundExponents[known])!;
+export function minorDigits(code: Currency, revision: string = currencyRevision): number {
+  if (
+    typeof code === 'string' &&
+    typeof revision === 'string' &&
+    Object.hasOwn(currencyTables, revision)
+  ) {
+    for (const table of currencyTables[revision]!)
+      if (Object.hasOwn(table, code)) return table[code]!;
+  }
+  throw new CommerceError('currency');
 }
 export function money(minor: bigint, code: Currency, limits?: MoneyLimits): Money {
   return { currency: currency(code), minor: bound(minor, digitsOf(limits)) };

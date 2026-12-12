@@ -23,6 +23,8 @@ export interface ShippingRequest {
   readonly lines: readonly ShippingLine[];
 }
 export interface ShippingOffer {
+  /** Legacy single-offer rates use their ID as service. */
+  readonly service?: string;
   readonly id: string;
   readonly tenant: Id<'tenant'>;
   readonly zone: string;
@@ -67,6 +69,7 @@ export function selectOffer(
   requireValid(charge !== null && typeof charge === 'object');
   return {
     id: wanted,
+    ...(selected.service === undefined ? {} : { service: identifier(selected.service) }),
     tenant: identifier(tenant) as Id<'tenant'>,
     zone: identifier(zone),
     revision: identifier(revision),

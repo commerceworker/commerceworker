@@ -70,8 +70,6 @@ export class MemoryShippingTable extends FixtureTable<StoredRate> implements Shi
           r.service === scope.service,
       )
       .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
-    return boundedList(offers, this.#offers).map(({ service: _, ...offer }) =>
-      structuredClone(offer),
-    );
+    return boundedList(offers, this.#offers).map((offer) => structuredClone(offer));
   }
 }

@@ -4,7 +4,7 @@ Use `PaymentService.execute(command, action, signal)` to authorize a positive or
 
 The application supplies a tenant- and merchant-bound vault handle whose resolver it controls. The private attempt record holds that reference through recovery and clears it on terminal settlement. Limit access to that store. Audit facts and command receipts carry operation IDs, status and amounts. Return a challenge reference only through a private caller channel.
 
-`PaymentProvider.submit` must atomically deduplicate a stable attempt ID and enforce the submission deadline. Its `lookup` must distinguish definitive absence from an unknown or pending outcome. The automatic submission window defaults to the shorter of 24 hours and the provider's declared retention. Beyond that window recovery uses lookup only.
+`PaymentProvider.submit` must atomically deduplicate a stable attempt ID and enforce the submission deadline. Its `lookup` must distinguish definitive absence from an unknown or pending outcome. The automatic submission window defaults to the shorter of 24 hours and the provider's declared retention. Each new attempt records its preparation time. On restart, recovery caps submission at the earlier of the recorded deadline and the preparation time plus the current provider retention. Beyond that cutoff, and for legacy attempts without a preparation time, recovery uses lookup only.
 
 ## Recovery
 

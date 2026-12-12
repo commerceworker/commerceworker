@@ -45,9 +45,11 @@ import {
   verifyDispatchFunding,
   verifyPlacementComponents,
 } from './payment-funding.ts';
+import { placementChange } from './placement-change.ts';
 import { encodeQuotePayload, readQuotePayload } from './quote-wire.ts';
 import { guard, recordKey as key, knownOptions, type StoreTiming, timedStore } from './records.ts';
 import { type ArchivedQuote, archiveDigest, archiveQuote } from './snapshot.ts';
+import { verifiedSettlement } from './verified-settlement.ts';
 
 export type Placement = Readonly<{ checkoutId: string; reservationId: string; quote: Quote }>;
 export type OrderServiceOptions = StoreTiming &
@@ -257,14 +259,17 @@ export class OrderService {
       ctx = c.ctx;
     requireValid(c.expected === 0 && q.tenant === ctx.tenant && this.#clock.now() < q.expiresAt);
     const r = await this.#inventory.load(ctx, p.reservationId, s);
-    requireValid(r && r.checkoutId === p.checkoutId);
-    this.#verifyStock(q, r);
-    const allocation = await this.#inventory.prepareSettlement(
+    requireValid(r && r.id === p.reservationId && r.checkoutId === p.checkoutId);
+    const allocation = await verifiedSettlement(
+      this.#store,
+      this.#inventory,
+      this.#clock,
       { ...c, expected: r.version },
       { id: r.id, kind: 'allocate', checkoutId: p.checkoutId, orderId },
       s,
       r,
     );
+    this.#verifyStock(q, allocation.result);
     let payment = await this.#payments.load(ctx, orderId, s);
     if (payment?.state === 'authorized')
       payment = await this.#payments.confirmAuthorization(ctx, orderId, s);
@@ -279,47 +284,16 @@ export class OrderService {
           payment.amount.minor === q.totals.payable,
       );
     if (payment) verifyPlacementComponents(payment, q);
-    const result: Order = {
-      id: orderId,
-      tenant: ctx.tenant,
-      checkoutId: p.checkoutId,
-      reservationId: r.id,
-      version: 1,
-      state: 'placed',
-      currency: q.currency,
-      payable: q.totals.payable,
-      quoteHash: hash,
-      lines: q.lines.map((l) => ({
-        id: l.id,
-        kind: l.kind,
-        ordered: l.quantity,
-        allocated: 0,
-        dispatched: 0,
-        delivered: 0,
-      })),
-      fulfillments: [],
-    };
-    const change = mergeMutations(ctx, [
-      guard(ctx, 'payment', orderId, payment?.version ?? 0),
+    return placementChange(
+      ctx,
+      orderId,
+      p.checkoutId,
+      r.id,
+      q,
+      hash,
       allocation.change,
-      writeEntity(ctx, key('order_quote', orderId), 0, q, 'order.quote_archived', { hash }),
-      writeEntity(
-        ctx,
-        key('checkout_order', p.checkoutId),
-        0,
-        { orderId },
-        'order.checkout_linked',
-        { orderId },
-      ),
-      {
-        ...writeEntity(ctx, key('order', orderId), 0, result, 'order.placed', {
-          checkoutId: p.checkoutId,
-          hash,
-        }),
-        validUntil: q.expiresAt,
-      },
-    ]);
-    return { change, result };
+      payment?.version ?? 0,
+    );
   }
   async apply(
     input: Command,
@@ -383,7 +357,10 @@ export class OrderService {
                 else
                   parts.push(
                     (
-                      await this.#inventory.prepareSettlement(
+                      await verifiedSettlement(
+                        this.#store,
+                        this.#inventory,
+                        this.#clock,
                         { ...c, expected: r.version },
                         { kind: 'release', id: r.id, orderId, checkoutId: next.checkoutId },
                         active,
@@ -413,7 +390,10 @@ export class OrderService {
                   l.location === null ? [] : [{ ...l, location: l.location }],
                 );
                 if (physical.length || (!r.slices.length && next.state === 'fulfilled')) {
-                  const dispatch = await this.#inventory.prepareSettlement(
+                  const dispatch = await verifiedSettlement(
+                    this.#store,
+                    this.#inventory,
+                    this.#clock,
                     { ...c, expected: r.version },
                     { kind: 'dispatch', id: r.id, orderId, lines: physical },
                     active,
@@ -491,6 +471,8 @@ export class OrderService {
             return order;
           },
           s,
+          target.kind,
+          { items: 16 + this.#limits.lines * 4 },
         ),
       signal,
     );

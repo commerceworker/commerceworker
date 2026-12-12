@@ -38,15 +38,19 @@ export async function readBounded(
   contentLength: string | null,
   maxBytes: number,
   signal: AbortSignal,
+  options: { readonly maxChunks?: number; readonly timeoutMs?: number } = {},
 ): Promise<Uint8Array> {
   checkAbort(signal);
   integer(maxBytes, 0);
+  const maxChunks = integer(options.maxChunks ?? 65536);
+  const timeout = AbortSignal.timeout(integer(options.timeoutMs ?? 15000, 1, 2147483647));
+  const active = AbortSignal.any([signal, timeout]);
   let declared: number | null = null;
   if (contentLength !== null) {
     requireValid(/^[0-9]{1,15}$/.test(contentLength));
     declared = Number(contentLength);
     if (declared > maxBytes) {
-      await body?.cancel().catch(() => undefined);
+      void body?.cancel().catch(() => undefined);
       throw new CapacityError();
     }
   }
@@ -58,27 +62,34 @@ export async function readBounded(
   const stop = () => {
     reader.cancel().catch(() => undefined);
   };
-  signal.addEventListener('abort', stop, { once: true });
+  active.addEventListener('abort', stop, { once: true });
   const chunks: Uint8Array[] = [];
   let total = 0;
+  let reads = 0;
   try {
     for (;;) {
       const { done, value } = await reader.read();
       checkAbort(signal);
+      if (timeout.aborted) throw new CommerceError('timeout');
       if (done) break;
+      if (++reads > maxChunks) {
+        stop();
+        throw new CapacityError();
+      }
+      if (!value.byteLength) continue;
       total += value.byteLength;
       if (total > maxBytes) {
         stop();
         throw new CapacityError();
       }
-      chunks.push(value);
+      chunks.push(new Uint8Array(value));
     }
   } catch (error) {
     checkAbort(signal);
     if (error instanceof CommerceError) throw error;
     throw new CommerceError('invalid', { cause: error });
   } finally {
-    signal.removeEventListener('abort', stop);
+    active.removeEventListener('abort', stop);
     reader.releaseLock();
   }
   requireValid(declared === null || declared === total);

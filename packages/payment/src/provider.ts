@@ -26,8 +26,14 @@ export type Outcome =
 export type ProcessorOutcome = AttemptLookup &
   (
     | Readonly<{ status: 'succeeded'; externalId: string; challengeRef?: never }>
-    | Readonly<{ status: 'challenge'; challengeRef: string; externalId?: never }>
-    | Readonly<{ status: 'expired'; externalId?: string; challengeRef?: never }>
+    | Readonly<{ kind: 'authorize'; status: 'challenge'; challengeRef: string; externalId?: never }>
+    | Readonly<{ kind: 'authorize'; status: 'expired'; externalId: string; challengeRef?: never }>
+    | Readonly<{
+        kind: 'void' | 'capture';
+        status: 'expired';
+        externalId?: string;
+        challengeRef?: never;
+      }>
     | Readonly<{
         status: 'missing' | 'unknown' | 'pending' | 'declined';
         externalId?: never;
@@ -124,9 +130,14 @@ export function outcome(v: ProcessorOutcome, expected: AttemptLookup): Processor
   );
   requireValid(status !== 'challenge' || expected.kind === 'authorize');
   requireValid(status !== 'expired' || expected.kind !== 'refund');
-  if (status === 'succeeded' || (status === 'expired' && expected.kind === 'authorize'))
-    return { ...actual, status, externalId: identifier(v.externalId) };
+  if (status === 'succeeded') return { ...actual, status, externalId: identifier(v.externalId) };
+  if (status === 'expired') {
+    if (actual.kind === 'authorize')
+      return { ...actual, kind: actual.kind, status, externalId: identifier(v.externalId) };
+    requireValid(actual.kind === 'void' || actual.kind === 'capture');
+    return { ...actual, kind: actual.kind, status };
+  }
   if (status === 'challenge')
-    return { ...actual, status, challengeRef: identifier(v.challengeRef) };
+    return { ...actual, kind: 'authorize', status, challengeRef: identifier(v.challengeRef) };
   return { ...actual, status };
 }

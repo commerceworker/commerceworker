@@ -177,6 +177,23 @@ test('packed checkout example and zero-value digital order', async () => {
   assert.equal(f.calls(), 0);
   assert.equal((await f.orders.history(f.ctx, 'purchase', s))?.totals.payable, '0');
 });
+test('checkout refuses a prepared placement that omits the quote archive', async () => {
+  const f = await fixture('approve', true);
+  await f.start();
+  const prepare = f.orders.preparePlacement.bind(f.orders);
+  f.orders.preparePlacement = async (...args) => {
+    const { result, change } = await prepare(...args);
+    return {
+      result,
+      change: { ...change, writes: change.writes.filter((w) => w.key.kind !== 'order_quote') },
+    };
+  };
+  await assert.rejects(f.checkout.resume(f.ctx, 'purchase', s), { code: 'invalid' });
+  assert.equal((await f.cart.load(f.ctx, 'cart', s))?.status, 'locked');
+  assert.equal(await f.db.load(f.ctx, { kind: 'order', id: 'purchase' }, s), null);
+  f.orders.preparePlacement = prepare;
+  assert.equal((await f.checkout.resume(f.ctx, 'purchase', s)).state, 'completed');
+});
 type CrashMode = 'paid' | 'challenge' | 'free-digital' | 'expiry-compensation';
 const terminal = new Set(['completed', 'failed', 'expired', 'cancelled']);
 /** Drives one purchase to its terminal state. Replays on fresh services after any crash. */
@@ -1087,6 +1104,8 @@ test('quote wire budget counts the complete payload and preserves its digest at 
     if (snapshotBytes < bytes) await assert.rejects(price, { code: 'capacity' });
     else assert.equal((await price).quoteDigest, digest);
   }
+  await using restarted = new CheckoutService({ ...dependencies(f), snapshotBytes: bytes - 1 });
+  assert.equal((await restarted.quoted(f.ctx, 'purchase', digest, s)).digest, digest);
 });
 
 for (const nextOwner of [null, 'second_checkout']) {

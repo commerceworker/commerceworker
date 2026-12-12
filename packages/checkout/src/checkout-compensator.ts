@@ -2,12 +2,14 @@ import { type CartLimits, decodeCart, prepareCart } from '@commerceworker/cart';
 import {
   type CommerceStore,
   checkedVersion,
+  encodeCanonicalJson,
   type Mutation,
   mergeMutations,
   type Prepared,
 } from '@commerceworker/events';
 import type { InventoryService } from '@commerceworker/inventory';
-import { type PaymentService, paymentReversed } from '@commerceworker/payment';
+import { verifiedSettlement } from '@commerceworker/order';
+import { authorizationStop, type PaymentService, paymentReversed } from '@commerceworker/payment';
 import { type Clock, type Context, checkAbort, id, requireValid } from '@commerceworker/util';
 import { type Checkout, checkoutChange, entityKey, guard } from './checkout.ts';
 
@@ -64,7 +66,10 @@ export class CheckoutCompensator {
       if (r.state === 'held')
         parts.push(
           (
-            await this.#inventory.prepareSettlement(
+            await verifiedSettlement(
+              this.#store,
+              this.#inventory,
+              this.#clock,
               { ctx, expected: r.version, key: id('release') },
               { kind: 'release', id: x.id, checkoutId: x.id },
               s,
@@ -77,7 +82,7 @@ export class CheckoutCompensator {
       const row = await this.#store.load(ctx, cartKey, s);
       checkedVersion(row, cartKey);
       requireValid(row && x.cartVersion !== null);
-      const cart = decodeCart(row.value, this.#cart);
+      const cart = decodeCart(row.value);
       requireValid(
         cart.id === x.cartId && cart.tenant === ctx.tenant && cart.version === row.version,
       );
@@ -107,7 +112,10 @@ export class CheckoutCompensator {
       }
       if (x.attemptId) {
         const stop = await this.#payments.prepareStopAuthorization(ctx, x.attemptId, s);
-        if (stop) parts.push(stop);
+        const supplied = encodeCanonicalJson(stop, { items: 65536 });
+        const expected = await authorizationStop(this.#store, ctx, x.attemptId, s, x.id);
+        requireValid(supplied === encodeCanonicalJson(expected, { items: 65536 }));
+        if (expected) parts.push(expected);
       }
     }
     const result: Checkout = {

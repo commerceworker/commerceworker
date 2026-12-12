@@ -9,7 +9,7 @@
   },
   "scripts": {
     "build": "pnpm clean && tsc -b",
-    "check": "pnpm lint && pnpm check-types && pnpm check:portability",
+    "check": "node scripts/check-source-language.ts && pnpm lint && pnpm check-types && pnpm check:portability",
     "check-types": "tsc -b && tsc -p tsconfig.test.json",
     "check:portability": "node scripts/check-portability.ts",
     "test": "node --test 'packages/*/test/*.test.ts' 'examples/*/test/*.test.ts' 'examples/sqlite/node-test/*.test.ts' 'scripts/node-test/*.test.ts'",

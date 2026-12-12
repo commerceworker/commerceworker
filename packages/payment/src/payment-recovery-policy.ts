@@ -72,7 +72,12 @@ export class PaymentRecoveryPolicy {
       finishedAt < this.retainedUntil(a)
     )
       return 'declined';
-    if (pending && !a.stopped && finishedAt < Math.min(a.submitBefore, this.retainedUntil(a)))
+    if (
+      pending &&
+      a.preparedAt !== undefined &&
+      !a.stopped &&
+      finishedAt < Math.min(a.submitBefore, this.retainedUntil(a))
+    )
       return 'submit';
     if (startedAt >= this.retainedUntil(a)) return 'park';
     return 'wait';

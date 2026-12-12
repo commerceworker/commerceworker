@@ -10,8 +10,8 @@ import {
   writeEntity,
 } from '@commerceworker/events';
 import type { InventoryService } from '@commerceworker/inventory';
-import { archiveQuote } from '@commerceworker/order';
-import { type Quote, quoteDigest } from '@commerceworker/pricing';
+import { encodeQuotePayload, readQuotePayload } from '@commerceworker/order';
+import type { Quote } from '@commerceworker/pricing';
 import {
   type Clock,
   CommerceError,
@@ -47,18 +47,14 @@ export async function placeOnAccount(
   const ctx = Object.freeze(context(scope));
   const { store, inventory, credit, clock } = services;
   const terms = creditRequest(input);
-  const quote = archiveQuote(accepted);
-  const { digest, ...payload } = accepted;
+  const { wire, digest } = await encodeQuotePayload(accepted, 1048576, signal);
+  const { archive: quote } = readQuotePayload(wire, digest, 1048576, 100);
   requireValid(
     quote.tenant === ctx.tenant &&
       quote.currency === terms.currency &&
       quote.totals.payable === terms.minor &&
       digest === terms.quoteDigest,
   );
-  const wire = JSON.stringify(payload, (_, value: unknown) =>
-    typeof value === 'bigint' ? String(value) : value,
-  );
-  requireValid((await quoteDigest(wire, signal)) === digest);
   const orderId = await creditRequestId(ctx, terms.account, terms.purchaseOrder, signal);
   const commitment = await commandDigest([ctx.tenant, orderId, terms], signal);
   const target = { kind: 'on_account_order', id: orderId };

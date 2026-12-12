@@ -114,6 +114,36 @@ test('in-flight commands retain their original tenant, target and replay key', a
   assert.equal(preparations, 1);
 });
 
+test('abort after a durable commit rejects and replay returns the original result', async () => {
+  await using store = new MemoryCommerceStore(new ManualClock());
+  const controller = new AbortController();
+  const commit = store.commit.bind(store);
+  store.commit = async (...args) => {
+    const receipt = await commit(...args);
+    controller.abort();
+    return receipt;
+  };
+  const c = { ctx, key: id<'command'>('create'), expected: 0 };
+  const result = { count: 1 };
+  let preparations = 0;
+  const run = (s: AbortSignal) =>
+    runCommand(
+      store,
+      c,
+      key,
+      result,
+      async () => {
+        preparations++;
+        return { change: writeEntity(ctx, key, 0, result, 'cart.created', {}), result };
+      },
+      (value) => value,
+      s,
+    );
+  await assert.rejects(run(controller.signal), { code: 'aborted' });
+  assert.deepEqual(await run(signal), result);
+  assert.equal(preparations, 1);
+});
+
 test('abort during receipt lookup skips replay and preparation', async () => {
   await using store = new MemoryCommerceStore(new ManualClock());
   const c = { ctx, key: id<'command'>('create'), expected: 0 };

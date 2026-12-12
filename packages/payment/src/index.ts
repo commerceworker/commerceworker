@@ -1,4 +1,5 @@
 export { paymentAttemptId } from './attempt.ts';
+export { authorizationStop } from './authorization-stop.ts';
 export {
   type Amount,
   type Component,

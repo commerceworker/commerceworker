@@ -87,8 +87,7 @@ test('clocks guard capacity, abort, ordering and disposal', async () => {
 });
 test('retry only handles classified transient errors and honors caller abort', async () => {
   const clock = new ManualClock();
-  await using scripted = new ScriptedOperation<number, number>([async (v) => v, async (v) => v]);
-  await testOperation(scripted, signal);
+  await testOperation((inner) => new ScriptedOperation([inner.run, inner.run, inner.run]), signal);
   const op = new ScriptedOperation<number, number>([
     async () => {
       throw new CommerceError('transient');
@@ -102,7 +101,7 @@ test('retry only handles classified transient errors and honors caller abort', a
   assert.equal(await result, 5);
   await assert.rejects(op.run(1, signal), { code: 'capacity' });
   await op[Symbol.asyncDispose]();
-  await testOperation(new RetryingOperation(echo, clock), signal);
+  await testOperation((inner) => new RetryingOperation(inner, clock), signal);
   for (const error of [
     new CommerceError('conflict'),
     new Error('secret'),
@@ -123,7 +122,7 @@ test('retry only handles classified transient errors and honors caller abort', a
 });
 test('deadlines bound uncooperative calls and release capacity on settlement', async () => {
   const clock = new ManualClock();
-  await testOperation(new TimedOperation(echo, clock), signal);
+  await testOperation((inner) => new TimedOperation(inner, clock), signal);
   const waiting = Promise.withResolvers<number>();
   const op = new TimedOperation({ run: async () => waiting.promise }, clock, 5, 1);
   const result = op.run(0, signal);
@@ -234,8 +233,8 @@ test('trace sinks are bounded and observer errors are isolated', async () => {
   const sink = new MemoryTraceSink(1);
   testTraceSink(sink, () => sink.events, { limit: 1, dropped: () => sink.dropped });
   const dropped = sink.dropped;
-  await testOperation(new TracedOperation(echo, sink), signal);
-  assert.equal(sink.dropped, dropped + 2);
+  await testOperation((inner) => new TracedOperation(inner, sink), signal);
+  assert.equal(sink.dropped, dropped + 3);
   for (const record of [
     () => {
       throw Error('sync');

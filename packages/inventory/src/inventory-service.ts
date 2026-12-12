@@ -7,14 +7,12 @@ import {
   type DueFailure,
   deferDue,
   type EntityKey,
-  type Mutation,
-  mergeMutations,
+  encodeCanonicalJson,
   type Page,
   type Prepared,
   runCommand,
   TimedStore,
   VersionConflictError,
-  writeEntity,
 } from '@commerceworker/events';
 import {
   boundedList,
@@ -30,19 +28,19 @@ import {
   requireValid,
   safeDiagnostic,
 } from '@commerceworker/util';
-
-import { groups, prepareHoldChange } from './hold-change.ts';
+import { prepareHoldChange } from './hold-change.ts';
 import {
-  decideSettlement,
-  decodeReservation,
   type HoldRequest,
   holdRequest,
   type Reservation,
+  readReservation,
   reservationReadLimits,
   type Settlement,
   settlement,
+  sliceKey,
   verifyReservationHold,
 } from './reservation.ts';
+import { buildSettlement } from './settlement-change.ts';
 import {
   decodeStock,
   readStock,
@@ -106,26 +104,11 @@ function reservationKey(value: string): EntityKey {
   return { kind: 'reservation', id: identifier(value) };
 }
 function verifyReservation(expected: Reservation, current: Reservation): void {
-  requireValid(
-    expected.checkoutId === current.checkoutId &&
-      expected.orderId === current.orderId &&
-      expected.expiresAt === current.expiresAt &&
-      expected.state === current.state &&
-      expected.slices.length === current.slices.length,
-  );
-  const slices = new Map(
-    expected.slices.map((slice) => [`${slice.lineId}/${slice.location}`, slice]),
-  );
-  for (const slice of current.slices) {
-    const prior = slices.get(`${slice.lineId}/${slice.location}`);
-    requireValid(
-      prior &&
-        prior.sku === slice.sku &&
-        prior.quantity === slice.quantity &&
-        prior.consumed === slice.consumed &&
-        prior.released === slice.released,
-    );
+  function normalized(r: Reservation): string {
+    const slices = Object.fromEntries(r.slices.map((s) => [sliceKey(s), s]));
+    return encodeCanonicalJson({ ...r, slices }, { items: 65536 });
   }
+  requireValid(normalized(expected) === normalized(current));
 }
 function verifySettlement(result: Reservation, action: Settlement): void {
   switch (action.kind) {
@@ -144,23 +127,19 @@ function verifySettlement(result: Reservation, action: Settlement): void {
       requireValid(
         result.checkoutId === action.checkoutId &&
           result.orderId === (action.orderId ?? null) &&
-          (result.state === 'released' || result.state === 'expired') &&
-          (result.orderId !== null || result.slices.every((slice) => slice.consumed === 0)),
+          (result.state === 'released' || result.state === 'expired'),
       );
       break;
     case 'dispatch': {
       requireValid(
         result.orderId === action.orderId &&
           (result.state === 'allocated' || result.state === 'consumed') &&
-          (result.state === 'consumed') ===
-            result.slices.every((slice) => slice.consumed === slice.quantity) &&
+          (result.slices.length > 0 || result.state === 'consumed') &&
           (action.lines.length === 0) === (result.slices.length === 0),
       );
-      const consumed = new Map(
-        result.slices.map((slice) => [`${slice.lineId}/${slice.location}`, slice.consumed]),
-      );
+      const consumed = new Map(result.slices.map((slice) => [sliceKey(slice), slice.consumed]));
       for (const line of action.lines)
-        requireValid((consumed.get(`${line.lineId}/${line.location}`) ?? 0) >= line.quantity);
+        requireValid((consumed.get(sliceKey(line)) ?? 0) >= line.quantity);
       break;
     }
   }
@@ -176,15 +155,7 @@ export class InventoryService {
   #sweep: number;
   #backoff: DueBackoff;
   constructor(store: CommerceStore, clock: Clock, limits: InventoryLimits = {}) {
-    if (
-      typeof store?.load !== 'function' ||
-      typeof store.receipt !== 'function' ||
-      typeof store.commit !== 'function' ||
-      typeof store.due !== 'function' ||
-      typeof clock?.now !== 'function' ||
-      limits === null ||
-      typeof limits !== 'object'
-    )
+    if (typeof clock?.now !== 'function' || limits === null || typeof limits !== 'object')
       throw new TypeError('Invalid inventory dependency');
     for (const key of Object.keys(limits))
       if (!limitKeys.includes(key)) throw new RangeError('Unknown inventory limit');
@@ -210,22 +181,17 @@ export class InventoryService {
     };
   }
   /** The configured limit on input lines per hold or dispatch (`maxLines`). */
+  get holdPolicy(): Readonly<{ ttlMs: number; maxKeys: number; maxLiveSlices: number }> {
+    return { ttlMs: this.#ttl, maxKeys: this.#keys, maxLiveSlices: this.#live };
+  }
   get maxLines(): number {
     return this.#lines;
   }
-  async #stock(
-    ctx: Context,
-    ref: StockRef,
-    signal: AbortSignal,
-  ): Promise<{ key: EntityKey; stock: StockLevel | null }> {
-    const key = await stockKey(ref, signal);
-    return {
-      key,
-      stock: readStock(await this.#store.load(ctx, key, signal), key, ctx, ref),
-    };
-  }
-  async level(ctx: Context, ref: StockRef, signal: AbortSignal): Promise<StockLevel | null> {
-    return (await this.#stock(context(ctx), stockRef(ref), signal)).stock;
+  async level(input: Context, ref: StockRef, signal: AbortSignal): Promise<StockLevel | null> {
+    const ctx = context(input),
+      location = stockRef(ref),
+      key = await stockKey(location, signal);
+    return readStock(await this.#store.load(ctx, key, signal), key, ctx, location);
   }
   async adjust(
     input: Command,
@@ -265,11 +231,6 @@ export class InventoryService {
       );
     }, signal);
   }
-  #decode(value: unknown, ctx: Context, key: EntityKey, version: number): Reservation {
-    const r = decodeReservation(value);
-    requireValid(r.id === key.id && r.tenant === ctx.tenant && r.version === version);
-    return r;
-  }
   async load(
     input: Context,
     reservationId: string,
@@ -280,26 +241,28 @@ export class InventoryService {
       row = await this.#store.load(ctx, key, signal);
     if (!row) return null;
     checkedVersion(row, key);
-    return this.#decode(row.value, ctx, key, row.version);
+    return readReservation(row.value, ctx.tenant, key.id, row.version);
   }
   async reserve(input: Command, request: HoldRequest, signal: AbortSignal): Promise<Reservation> {
     const c = checkedCommand(input),
       r = holdRequest(request, this.#lines, this.#qty),
       key = reservationKey(r.id);
-    return this.#store.withinDeadline(async (active) => {
-      return runCommand(
-        this.#store,
-        c,
-        key,
-        { kind: 'reserve', ...r },
-        (s) => this.prepareReserve(c, r, s),
-        (v) => {
-          requireValid(c.expected === 0);
-          return verifyReservationHold(c.ctx.tenant, r, v, this.#lines, this.#qty);
-        },
-        active,
-      );
-    }, signal);
+    return this.#store.withinDeadline(
+      (active) =>
+        runCommand(
+          this.#store,
+          c,
+          key,
+          { kind: 'reserve', ...r },
+          (s) => this.prepareReserve(c, r, s),
+          (v) => {
+            requireValid(c.expected === 0);
+            return verifyReservationHold(c.ctx.tenant, r, v, this.#lines, this.#qty);
+          },
+          active,
+        ),
+      signal,
+    );
   }
   async prepareReserve(
     input: Command,
@@ -356,22 +319,24 @@ export class InventoryService {
     const c = checkedCommand(input),
       a = settlement(action, this.#lines, this.#qty),
       key = reservationKey(a.id);
-    return this.#store.withinDeadline(async (active) => {
-      return runCommand(
-        this.#store,
-        c,
-        key,
-        a,
-        (s) => this.prepareSettlement(c, a, s),
-        (v) => {
-          const result = this.#decode(v, c.ctx, key, c.expected + 1);
-          verifySettlement(result, a);
-          return result;
-        },
-        active,
-        a.kind === 'expire' ? 'reservation_expiry' : 'reservation',
-      );
-    }, signal);
+    return this.#store.withinDeadline(
+      (active) =>
+        runCommand(
+          this.#store,
+          c,
+          key,
+          a,
+          (s) => this.prepareSettlement(c, a, s),
+          (v) => {
+            const result = readReservation(v, c.ctx.tenant, key.id, c.expected + 1);
+            verifySettlement(result, a);
+            return result;
+          },
+          active,
+          a.kind === 'expire' ? 'reservation_expiry' : 'reservation',
+        ),
+      signal,
+    );
   }
   async prepareSettlement(
     input: Command,
@@ -385,105 +350,24 @@ export class InventoryService {
     const expected =
       expectedReservation === undefined
         ? undefined
-        : this.#decode(expectedReservation, c.ctx, key, c.expected);
+        : readReservation(expectedReservation, c.ctx.tenant, key.id, c.expected);
     return this.#store.withinDeadline(async (active) => {
       const row = await this.#store.load(c.ctx, key, active);
       checkedVersion(row, key, c.expected);
       requireValid(row);
-      const before = this.#decode(row.value, c.ctx, key, row.version);
+      const before = readReservation(row.value, c.ctx.tenant, key.id, row.version);
       if (expected) verifyReservation(expected, before);
-      const at = natural(this.#clock.now()),
-        result = decideSettlement(before, a, at, this.#lines, this.#qty);
-      const previous = new Map(before.slices.map((s) => [`${s.lineId}/${s.location}`, s]));
-      const parts: Mutation[] = [];
-      for (const g of groups(result.slices, this.#keys)) {
-        let consumed = 0,
-          released = 0,
-          quantity = 0;
-        for (const l of g.lines) {
-          const old = previous.get(`${l.lineId}/${l.location}`)!;
-          consumed += l.consumed - old.consumed;
-          released += l.released - old.released;
-          quantity += l.quantity;
-        }
-        if (before.state === 'allocated' && !consumed && !released) continue;
-        const { key: stockKey, stock } = await this.#stock(c.ctx, g, active);
-        requireValid(stock);
-        const held = before.state === 'held' ? quantity : 0;
-        if (held) {
-          const h = stock.holds.find((h) => h.reservationId === before.id);
-          requireValid(
-            h &&
-              h.quantity === held &&
-              h.slices === g.lines.length &&
-              h.expiresAt === before.expiresAt,
-          );
-        }
-        const allocated = natural(
-          stock.allocated +
-            (a.kind === 'allocate' ? quantity : 0) -
-            consumed -
-            (before.state === 'allocated' ? released : 0),
-        );
-        const value = {
-          ...stock,
-          version: natural(stock.version + 1),
-          onHand: natural(stock.onHand - consumed),
-          held: natural(stock.held - held),
-          allocated,
-          holds: held ? stock.holds.filter((h) => h.reservationId !== before.id) : stock.holds,
-        };
-        parts.push(
-          writeEntity(c.ctx, stockKey, stock.version, value, `stock.${a.kind}`, {
-            reservationId: before.id,
-            heldDelta: -held,
-            allocatedDelta: allocated - stock.allocated,
-            consumed,
-          }),
-        );
-      }
-      const validity =
-        before.state === 'held'
-          ? result.state === 'expired'
-            ? { validFrom: before.expiresAt }
-            : { validUntil: before.expiresAt }
-          : {};
-      const reservation = writeEntity(
+      return buildSettlement(
+        this.#store,
         c.ctx,
-        key,
-        c.expected,
-        result,
-        `reservation.${result.state}`,
-        {
-          checkoutId: result.checkoutId,
-          orderId: result.orderId,
-          action: a.kind,
-        },
+        before,
+        a,
+        natural(this.#clock.now()),
+        active,
+        this.#lines,
+        this.#qty,
+        this.#keys,
       );
-      const facts = [...reservation.facts];
-      for (const line of result.slices) {
-        const old = previous.get(`${line.lineId}/${line.location}`)!;
-        if (line.consumed !== old.consumed || line.released !== old.released)
-          facts.push({
-            key,
-            schemaVersion: 1,
-            type: 'reservation.line_settled',
-            payload: {
-              lineId: line.lineId,
-              location: line.location,
-              sku: line.sku,
-              consumed: line.consumed - old.consumed,
-              released: line.released - old.released,
-            },
-          });
-      }
-      parts.push({
-        ...reservation,
-        facts,
-        ...validity,
-        due: before.state === 'held' ? [{ queue: 'hold_expiry', key, dueAt: null }] : [],
-      });
-      return { result, change: mergeMutations(c.ctx, parts) };
     }, signal);
   }
   async expireOne(input: Context, reservationId: string, signal: AbortSignal): Promise<boolean> {
