@@ -11,9 +11,11 @@ import { type Context, checkAbort, identifier, requireValid } from '@commercewor
 import { type Attempt, decodeAttempt } from './attempt.ts';
 import {
   decodePayment,
+  decodeRefund,
   type Payment,
   type PaymentResult,
   type RefundLine,
+  refundAllocation,
   storedComponentCeiling,
 } from './model.ts';
 import { PaymentReversal } from './payment-reversal.ts';
@@ -100,6 +102,36 @@ export class PaymentRecords {
       if (lookup.kind !== 'authorize') requireValid(payment.authorization === lookup.parent);
     }
     return payment;
+  }
+  async reservedRefund(
+    ctx: Context,
+    a: Attempt,
+    p: Payment,
+    fact: 'succeeded' | 'declined',
+    s: AbortSignal,
+  ): Promise<{
+    targetRefund: EntityKey;
+    row: Snapshot;
+    allocations: ReturnType<typeof refundAllocation>;
+  }> {
+    const l = a.lookup;
+    requireValid(p.state === 'captured' && a.result.refundId);
+    const targetRefund = refundKey(l.attemptId, a.result.refundId);
+    const row = await this.load(ctx, targetRefund, s);
+    requireValid(row);
+    const refund = decodeRefund(row.value, storedComponentCeiling);
+    requireValid(
+      refund.state === 'pending' &&
+        refund.attemptId === l.attemptId &&
+        refund.id === a.result.refundId &&
+        refund.paymentId === p.id &&
+        refund.amount.currency === l.amount.currency &&
+        refund.amount.minor === l.amount.minor &&
+        sameRefundLines(refund.lines, a.lines),
+    );
+    const allocations = refundAllocation(p, a.lines, fact);
+    requireValid(allocations.amount.minor === l.amount.minor);
+    return { targetRefund, row, allocations };
   }
   /** Commits one idempotent step of an attempt, keyed by the attempt and the step name. */
   async commit(

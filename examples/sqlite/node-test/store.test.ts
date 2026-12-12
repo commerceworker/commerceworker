@@ -47,6 +47,7 @@ test('two independently opened connections satisfy store and event-reader contra
       reader: second,
       now: () => clock.now(),
       advance: (ms) => clock.advance(ms),
+      advanceDuringCommit: (ms) => clock.advanceAfterNextRead(ms),
       close: async (signal) => {
         await first.close(signal);
         await second.close(signal);
@@ -263,6 +264,11 @@ test('corrupted snapshot, receipt and event rows are rejected as invalid instead
     event: raw.prepare('SELECT event FROM commerce_events').get()?.event,
   };
   assert.equal(typeof original.snapshot, 'string');
+  // The stored JSON remains syntactically valid, with whitespace beyond the read ceiling.
+  raw
+    .prepare("UPDATE commerce_entities SET snapshot=snapshot || printf('%*s', 16777216, '')")
+    .run();
+  await assert.rejects(store.load(ctx, a.operation.target, s), { code: 'invalid' });
   const snapshot = JSON.parse(String(original.snapshot));
   for (const corrupt of [
     '{',

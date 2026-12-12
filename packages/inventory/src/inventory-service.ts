@@ -18,7 +18,6 @@ import {
 } from '@commerceworker/events';
 import {
   boundedList,
-  CapacityError,
   type Clock,
   type Context,
   checkAbort,
@@ -32,22 +31,19 @@ import {
   safeDiagnostic,
 } from '@commerceworker/util';
 
-import { InsufficientStockError } from './insufficient-stock-error.ts';
-import { InventoryBusyError } from './inventory-busy-error.ts';
+import { groups, prepareHoldChange } from './hold-change.ts';
 import {
   decideSettlement,
   decodeReservation,
   type HoldRequest,
   holdRequest,
   type Reservation,
-  type ReservationSlice,
   reservationReadLimits,
   type Settlement,
   settlement,
   verifyReservationHold,
 } from './reservation.ts';
 import {
-  availableStock,
   decodeStock,
   readStock,
   type StockLevel,
@@ -106,21 +102,6 @@ const limitKeys = [
   'maxExpiryFailures',
   'expiryBackoffMs',
 ];
-type Group = StockRef & { lines: ReservationSlice[] };
-function groups(slices: readonly ReservationSlice[], maxKeys: number): Group[] {
-  const grouped = new Map<string, Group>();
-  for (const s of slices) {
-    const k = `${s.location}/${s.sku}`;
-    let g = grouped.get(k);
-    if (!g) {
-      if (grouped.size >= maxKeys) throw new CapacityError();
-      g = { sku: s.sku, location: s.location, lines: [] };
-      grouped.set(k, g);
-    }
-    g.lines.push(s);
-  }
-  return [...grouped.values()];
-}
 function reservationKey(value: string): EntityKey {
   return { kind: 'reservation', id: identifier(value) };
 }
@@ -357,59 +338,18 @@ export class InventoryService {
         state: 'held',
         slices,
       };
-      const parts: Mutation[] = [];
-      const short = new Set<string>();
-      let validUntil = expiresAt;
-      for (const g of groups(slices, this.#keys)) {
-        const { key: stockKey, stock } = await this.#stock(c.ctx, g, active);
-        const quantity = g.lines.reduce((n, l) => natural(n + l.quantity), 0);
-        let count = g.lines.length;
-        for (const h of stock?.holds ?? []) {
-          if (h.expiresAt <= at) throw new InventoryBusyError(h.reservationId);
-          validUntil = Math.min(validUntil, h.expiresAt);
-          count += h.slices;
-        }
-        if (!stock || quantity > availableStock(stock)) {
-          for (const l of g.lines) short.add(l.lineId);
-          continue;
-        }
-        if (count > this.#live) throw new CapacityError();
-        const value = {
-          ...stock,
-          version: natural(stock.version + 1),
-          held: stock.held + quantity,
-          holds: [
-            ...stock.holds,
-            { reservationId: r.id, quantity, slices: g.lines.length, expiresAt },
-          ],
-        };
-        parts.push(
-          writeEntity(c.ctx, stockKey, stock.version, value, 'stock.held', {
-            reservationId: r.id,
-            quantity,
-          }),
-        );
-      }
-      if (short.size) throw new InsufficientStockError([...short]);
-      const reservation = writeEntity(c.ctx, key, 0, result, 'reservation.held', {
-        checkoutId: r.checkoutId,
-        expiresAt,
-      });
-      parts.push({
-        ...reservation,
-        facts: [
-          ...reservation.facts,
-          ...slices.map((slice) => ({
-            key,
-            schemaVersion: 1,
-            type: 'reservation.line_held',
-            payload: { ...slice },
-          })),
-        ],
-        due: [{ queue: 'hold_expiry', key, dueAt: expiresAt }],
-        validUntil,
-      });
-      return { result, change: mergeMutations(c.ctx, parts) };
+      return {
+        result,
+        change: await prepareHoldChange(
+          this.#store,
+          c.ctx,
+          result,
+          at,
+          active,
+          this.#keys,
+          this.#live,
+        ),
+      };
     }, signal);
   }
   async settle(input: Command, action: Settlement, signal: AbortSignal): Promise<Reservation> {

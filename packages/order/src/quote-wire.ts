@@ -1,5 +1,13 @@
 import { type Quote, quoteDigest } from '@commerceworker/pricing';
-import { CapacityError, CommerceError, checkAbort, requireValid } from '@commerceworker/util';
+import {
+  CapacityError,
+  CommerceError,
+  checkAbort,
+  integer,
+  requireValid,
+} from '@commerceworker/util';
+import { orderReadCeilings } from './limits.ts';
+import { type ArchivedQuote, archiveQuote } from './snapshot.ts';
 
 const MAX_DEPTH = 12;
 const MINOR = /^(0|[1-9][0-9]{0,23})$/;
@@ -21,7 +29,7 @@ export async function encodeQuotePayload(
   requireValid(typeof digest === 'string' && /^[a-f0-9]{64}$/.test(digest));
   const chunks: string[] = [];
   const encoder = new TextEncoder();
-  let remaining = maxBytes;
+  let remaining = integer(maxBytes);
   function append(token: string): void {
     remaining -= encoder.encode(token).length;
     if (remaining < 0) throw new CapacityError();
@@ -83,7 +91,12 @@ export async function encodeQuotePayload(
 }
 
 /** Decodes a stored wire whose digest the caller has already matched. Corrupt data is `invalid`. */
-export function decodeQuotePayload(wire: string): Omit<Quote, 'digest'> {
+export function decodeQuotePayload(wire: string, maxBytes = 1048576): Record<string, unknown> {
+  requireValid(
+    typeof wire === 'string' &&
+      wire.length <= integer(maxBytes) &&
+      new TextEncoder().encode(wire).length <= maxBytes,
+  );
   let payload: unknown;
   try {
     payload = JSON.parse(wire, (name, v: unknown) => {
@@ -96,5 +109,24 @@ export function decodeQuotePayload(wire: string): Omit<Quote, 'digest'> {
     throw new CommerceError('invalid', { cause: error });
   }
   requireValid(payload !== null && typeof payload === 'object' && !Array.isArray(payload));
-  return payload as Omit<Quote, 'digest'>;
+  return payload as Record<string, unknown>;
+}
+
+/** Decodes the wire and validates its version, line allocations and monetary totals. */
+export function readQuotePayload(
+  wire: string,
+  digest: string,
+  maxBytes: number,
+  maxLines: number = orderReadCeilings.lines,
+  maxAllocations: number = orderReadCeilings.allocations,
+): { quote: Quote; archive: ArchivedQuote } {
+  const payload = decodeQuotePayload(wire, maxBytes);
+  requireValid(!Object.hasOwn(payload, 'digest'));
+  const quote = { ...payload, digest } as Quote;
+  try {
+    return { quote, archive: archiveQuote(quote, maxLines, maxAllocations) };
+  } catch (error) {
+    if (error instanceof CommerceError) throw error;
+    throw new CommerceError('invalid', { cause: error });
+  }
 }

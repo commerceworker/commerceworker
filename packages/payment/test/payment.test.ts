@@ -10,7 +10,6 @@ import {
   type PaymentAction,
   type PaymentProvider,
   PaymentService,
-  type ProcessorOutcome,
   paymentAttemptId,
 } from '@commerceworker/payment';
 import { MemoryPaymentProcessor, testPaymentProvider } from '@commerceworker/payment/testing';
@@ -303,19 +302,11 @@ test('failed refund releases its reserved units; void and full replay are termin
   const failRefund: PaymentProvider = {
     retentionMs: 1000,
     lookup: (i, s) => provider.lookup(i, s),
-    submit: (i, s) =>
-      i.kind === 'refund'
-        ? Promise.resolve<ProcessorOutcome>({ ...i, status: 'declined' }).then((r) => ({
-            tenant: r.tenant,
-            account: r.account,
-            kind: r.kind,
-            parent: r.parent,
-            paymentId: r.paymentId,
-            amount: r.amount,
-            attemptId: r.attemptId,
-            status: r.status,
-          }))
-        : provider.submit(i, s),
+    submit: async (input, signal) => {
+      if (input.kind !== 'refund') return provider.submit(input, signal);
+      const { vaultId: _vault, submitBefore: _deadline, ...lookup } = input;
+      return { ...lookup, status: 'declined' };
+    },
   };
   const service = new PaymentService(store, failRefund, clock);
   await service.execute(c('a', 0), auth, s);
@@ -678,14 +669,16 @@ for (const kind of ['capture', 'void'] as const) {
         if (input.kind !== 'authorize') return reply;
         expiryLookup.resolve();
         await releaseLookup.promise;
-        return { ...reply, status: 'expired' };
+        assert.equal(reply.status, 'succeeded');
+        return { ...input, status: 'expired', externalId: reply.externalId };
       },
       submit: async (input, signal) => {
         assert.equal(input.kind, kind);
         submitted.resolve();
         await decline.promise;
-        const reply = await provider.lookup(input, signal);
-        return { ...reply, status: 'declined' };
+        const { vaultId: _, submitBefore: __, ...lookup } = input;
+        await provider.lookup(lookup, signal);
+        return { ...lookup, status: 'declined' };
       },
     };
     await using worker = new PaymentService(store, adapter, clock);

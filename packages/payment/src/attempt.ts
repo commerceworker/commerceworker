@@ -15,6 +15,7 @@ export type Attempt = Readonly<{
   lookup: AttemptLookup;
   inputDigest: string;
   submitBefore: number;
+  preparedAt?: number;
   missingUntil?: number;
   stopped?: boolean;
   parked?: ParkReason;
@@ -69,6 +70,7 @@ export function decodeAttempt(v: unknown, max: number): Attempt {
     'lookup',
     'inputDigest',
     'submitBefore',
+    'preparedAt',
     'missingUntil',
     'stopped',
     'parked',
@@ -102,6 +104,7 @@ export function decodeAttempt(v: unknown, max: number): Attempt {
   );
   return {
     lookup: l,
+    ...(v.preparedAt === undefined ? {} : { preparedAt: natural(v.preparedAt, 0, submitBefore) }),
     ...(v.missingUntil === undefined
       ? {}
       : { missingUntil: natural(v.missingUntil, submitBefore) }),

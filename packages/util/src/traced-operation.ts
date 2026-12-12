@@ -1,5 +1,5 @@
 import { checkAbort } from './check-abort.ts';
-import { CommerceError } from './commerce-error.ts';
+import { operationError } from './commerce-error.ts';
 import type { Operation, Outcome, TraceSink } from './contracts.ts';
 export class TracedOperation<I, O> implements Operation<I, O> {
   #inner: Operation<I, O>;
@@ -15,12 +15,12 @@ export class TracedOperation<I, O> implements Operation<I, O> {
     let outcome: Outcome = 'failed';
     try {
       const result = await this.#inner.run(input, signal);
+      checkAbort(signal);
       outcome = 'ok';
       return result;
     } catch (error) {
-      throw error instanceof CommerceError
-        ? error
-        : new CommerceError('internal', { cause: error });
+      checkAbort(signal);
+      throw operationError(error);
     } finally {
       try {
         Promise.resolve(this.#sink.record({ outcome })).catch(() => {});

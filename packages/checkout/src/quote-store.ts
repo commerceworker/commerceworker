@@ -6,7 +6,7 @@ import {
   mergeMutations,
   writeEntity,
 } from '@commerceworker/events';
-import type { OrderService } from '@commerceworker/order';
+import { encodeQuotePayload, type OrderService, readQuotePayload } from '@commerceworker/order';
 import {
   type Quote,
   type QuoteEngine,
@@ -22,7 +22,6 @@ import {
   requireValid,
 } from '@commerceworker/util';
 import { type Checkout, chargeComponents, entityKey, guard } from './checkout.ts';
-import { decodeQuotePayload, encodeQuotePayload } from './quote-wire.ts';
 
 export interface QuoteStoreOptions {
   readonly store: CommerceStore;
@@ -86,13 +85,13 @@ export class QuoteStore {
     );
     const wire = row.value.wire;
     if ((await quoteDigest(wire, signal, this.#bytes)) !== x.quoteDigest) return null;
-    const payload = decodeQuotePayload(wire);
+    const { quote } = readQuotePayload(wire, x.quoteDigest, this.#bytes);
     requireValid(
-      payload.tenant === ctx.tenant &&
-        payload.cartId === x.cartId &&
-        payload.cartVersion === x.cartVersion,
+      quote.tenant === ctx.tenant &&
+        quote.cartId === x.cartId &&
+        quote.cartVersion === x.cartVersion,
     );
-    return { ...payload, digest: x.quoteDigest };
+    return quote;
   }
   /** Prices the current cart for a draft or quoted checkout and prepares the quote write. */
   async price(
@@ -131,7 +130,7 @@ export class QuoteStore {
     const offered = await this.#quotes.quote(structuredClone(request), signal);
     checkAbort(signal);
     const { wire, digest } = await encodeQuotePayload(offered, this.#bytes, signal);
-    const q = { ...decodeQuotePayload(wire), digest };
+    const { quote: q } = readQuotePayload(wire, digest, this.#bytes);
     await this.#orders.checkQuote(q, signal);
     if (
       q.totals.payable.minor > 0n &&

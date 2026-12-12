@@ -19,7 +19,7 @@ import {
   verifyPurchaseStock,
 } from '@commerceworker/inventory';
 import type { PaymentService } from '@commerceworker/payment';
-import { type Quote, quoteDigest } from '@commerceworker/pricing';
+import type { Quote } from '@commerceworker/pricing';
 import {
   type Clock,
   type Context,
@@ -45,6 +45,7 @@ import {
   verifyDispatchFunding,
   verifyPlacementComponents,
 } from './payment-funding.ts';
+import { encodeQuotePayload, readQuotePayload } from './quote-wire.ts';
 import { guard, recordKey as key, knownOptions, type StoreTiming, timedStore } from './records.ts';
 import { type ArchivedQuote, archiveDigest, archiveQuote } from './snapshot.ts';
 
@@ -115,6 +116,7 @@ export class OrderService {
       typeof payments.execute !== 'function' ||
       typeof payments.reverse !== 'function' ||
       typeof payments.reconcile !== 'function' ||
+      typeof payments.confirmAuthorization !== 'function' ||
       typeof clock?.now !== 'function'
     )
       throw new TypeError('Invalid order dependency');
@@ -156,16 +158,19 @@ export class OrderService {
     checkAbort(signal);
     fields(input, ['checkoutId', 'reservationId', 'quote']);
     const checkoutId = identifier(input.checkoutId),
-      reservationId = identifier(input.reservationId),
-      quote = archiveQuote(input.quote, this.#limits.lines, this.#limits.allocations);
-    const { digest, ...payload } = input.quote;
-    const wire = JSON.stringify(payload, (_, v: unknown) =>
-      typeof v === 'bigint' ? String(v) : v,
+      reservationId = identifier(input.reservationId);
+    const { wire, digest } = await encodeQuotePayload(
+      input.quote,
+      this.#limits.snapshotBytes * 4,
+      signal,
     );
-    // The quote digest is an unkeyed SHA-256 over the quote's own fields. It detects a quote that
-    // changed after the engine issued it, not a forged one: anyone can compute it. Callers of
-    // place() and preparePlacement() must pass a quote they obtained from QuoteEngine.
-    requireValid((await quoteDigest(wire, signal, this.#limits.snapshotBytes * 4)) === digest);
+    const { archive: quote } = readQuotePayload(
+      wire,
+      digest,
+      this.#limits.snapshotBytes * 4,
+      this.#limits.lines,
+      this.#limits.allocations,
+    );
     return { checkoutId, reservationId, quote };
   }
   /**
@@ -260,7 +265,9 @@ export class OrderService {
       s,
       r,
     );
-    const payment = await this.#payments.load(ctx, orderId, s);
+    let payment = await this.#payments.load(ctx, orderId, s);
+    if (payment?.state === 'authorized')
+      payment = await this.#payments.confirmAuthorization(ctx, orderId, s);
     if (expectedPaymentVersion !== undefined && (payment?.version ?? 0) !== expectedPaymentVersion)
       throw new VersionConflictError();
     if (q.totals.payable === '0') requireValid(!payment);

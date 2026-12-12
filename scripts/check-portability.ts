@@ -57,6 +57,8 @@ const flagged = [
   "export { join } from 'node:path';",
   "export * from 'bun:sqlite';",
   "import 'node:process';",
+  "import(\n'node:crypto'\n)",
+  "export * from\n'fs';",
   "const m = await import('cloudflare:workers');",
   'const m = await import(`node:crypto`);',
   "const c = require('x');",
@@ -121,11 +123,13 @@ for (const name of await readdir(packagesDir)) {
     for await (const file of sourceFiles(join(packageDir, entry.name))) {
       checked++;
       const lines = (await readFile(file, 'utf8')).split('\n');
-      lines.forEach((line, index) => {
-        const code = withoutComments(line);
-        for (const reason of violations(code))
-          problems.push(`${relative(root, file)}:${index + 1}: ${reason}`);
-      });
+      const code = lines.map(withoutComments).join('\n');
+      for (const rule of rules) {
+        for (const match of code.matchAll(new RegExp(rule.pattern, 'g'))) {
+          const line = code.slice(0, match.index).split('\n').length;
+          problems.push(`${relative(root, file)}:${line}: ${rule.reason}`);
+        }
+      }
     }
   }
 }

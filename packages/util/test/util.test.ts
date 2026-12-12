@@ -86,6 +86,8 @@ test('clocks guard capacity, abort, ordering and disposal', async () => {
 });
 test('retry only handles classified transient errors and honors caller abort', async () => {
   const clock = new ManualClock();
+  await using scripted = new ScriptedOperation<number, number>([async (v) => v, async (v) => v]);
+  await testOperation(scripted, signal);
   const op = new ScriptedOperation<number, number>([
     async () => {
       throw new CommerceError('transient');
@@ -266,4 +268,41 @@ test('disposing a timed operation cancels its active timer', async () => {
   await op[Symbol.asyncDispose]();
   await assert.rejects(pending, { code: 'timeout' });
   await assert.rejects(op.run(1, signal), { code: 'closed' });
+});
+
+test('decorators honor an abort before delivering success and strip unsafe error properties', async () => {
+  const clock = new ManualClock();
+  const sink = new MemoryTraceSink();
+  for (const wrap of [
+    (op: typeof echo) => new TimedOperation(op, clock),
+    (op: typeof echo) => new RetryingOperation(op, clock),
+    (op: typeof echo) => new TracedOperation(op, sink),
+  ]) {
+    const controller = new AbortController();
+    const cancelled = wrap({
+      run: async () => {
+        controller.abort();
+        return 1;
+      },
+    });
+    await assert.rejects(cancelled.run(0, controller.signal), { code: 'aborted' });
+    const failure = Object.assign(new CommerceError('invalid'), {
+      message: 'private response body',
+      token: 'private credential',
+    });
+    await assert.rejects(
+      wrap({
+        run: async () => {
+          throw failure;
+        },
+      }).run(0, signal),
+      (e) => {
+        assert.ok(e instanceof CommerceError);
+        assert.equal(e.message, 'invalid');
+        assert.equal('token' in e, false);
+        return true;
+      },
+    );
+  }
+  assert.deepEqual(sink.events, [{ outcome: 'failed' }, { outcome: 'failed' }]);
 });

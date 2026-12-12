@@ -74,6 +74,17 @@ function safeCode(code: unknown): ErrorCode {
  * CommerceError is `internal`: its outcome is unknown, so callers reconcile rather than give up.
  */
 export function safeDiagnostic(error: unknown): SafeCause {
-  const code = error instanceof CommerceError ? safeCode(error.code) : 'internal';
+  let code: ErrorCode = 'internal';
+  try {
+    if (error instanceof CommerceError)
+      code = safeCode(Object.getOwnPropertyDescriptor(error, 'code')?.value);
+  } catch {
+    /* Opaque exceptions carry no diagnostic fields. */
+  }
   return { code, retry: retryClass(code) };
+}
+
+/** Rebuilds failures from an untrusted operation using only allowlisted diagnostic fields. */
+export function operationError(error: unknown): CommerceError {
+  return new CommerceError(safeDiagnostic(error).code, { cause: error });
 }

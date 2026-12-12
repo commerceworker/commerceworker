@@ -17,4 +17,5 @@ export {
 export { OrderHistory, type OrderHistoryOptions } from './order-history.ts';
 export { OrderService, type OrderServiceOptions, type Placement } from './order-service.ts';
 export { type PaymentComponent, paymentComponents } from './payment-funding.ts';
+export { encodeQuotePayload, readQuotePayload } from './quote-wire.ts';
 export { type ArchivedQuote, archiveQuote, readArchivedQuote } from './snapshot.ts';

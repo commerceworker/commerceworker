@@ -32,7 +32,13 @@ import {
 } from '@commerceworker/util';
 import { schema } from './schema.ts';
 import { sqliteGuarded, sqliteTransaction } from './sqlite-errors.ts';
-import { operationToken, storedEvent, storedReceipt, storedSnapshot } from './stored-rows.ts';
+import {
+  operationToken,
+  storedEvent,
+  storedReceipt,
+  storedRowCeiling,
+  storedSnapshot,
+} from './stored-rows.ts';
 
 const defaults = {
   maxDatabasePages: 262144,
@@ -169,8 +175,10 @@ export class SqliteCommerceStore implements CommerceStore, EventReader {
   }
   #receipt(tenant: string, op: string, now: number): CommitReceipt | null {
     const r = this.#db
-      .prepare('SELECT receipt FROM commerce_receipts WHERE tenant=? AND operation=? AND expires>?')
-      .get(tenant, op, now);
+      .prepare(
+        'SELECT CASE WHEN octet_length(receipt)<=? THEN receipt END AS receipt FROM commerce_receipts WHERE tenant=? AND operation=? AND expires>?',
+      )
+      .get(storedRowCeiling, tenant, op, now);
     return r ? storedReceipt(r.receipt, op) : null;
   }
   async load(input: Context, key: EntityKey, s: AbortSignal): Promise<Snapshot | null> {
@@ -179,9 +187,9 @@ export class SqliteCommerceStore implements CommerceStore, EventReader {
       const [kind, id] = keyTuple(key);
       const r = this.#db
         .prepare(
-          'SELECT version,snapshot FROM commerce_entities WHERE tenant=? AND kind=? AND id=?',
+          'SELECT version,CASE WHEN octet_length(snapshot)<=? THEN snapshot END AS snapshot FROM commerce_entities WHERE tenant=? AND kind=? AND id=?',
         )
-        .get(tenant, kind, id);
+        .get(storedRowCeiling, tenant, kind, id);
       return r ? storedSnapshot(r.snapshot, kind, id, r.version) : null;
     });
   }
@@ -204,9 +212,9 @@ export class SqliteCommerceStore implements CommerceStore, EventReader {
       const anchor = after === null ? 0 : natural(pos[0], 1);
       const rows = this.#db
         .prepare(
-          'SELECT sequence,event FROM commerce_events WHERE tenant=? AND sequence>=? ORDER BY sequence LIMIT ?',
+          'SELECT sequence,CASE WHEN octet_length(event)<=? THEN event END AS event FROM commerce_events WHERE tenant=? AND sequence>=? ORDER BY sequence LIMIT ?',
         )
-        .all(tenant, anchor, limit + (anchor ? 2 : 1));
+        .all(storedRowCeiling, tenant, anchor, limit + (anchor ? 2 : 1));
       if (anchor) requireValid(rows.shift()?.sequence === anchor);
       const items = rows.slice(0, limit).map((r) => storedEvent(r.event, tenant, r.sequence));
       const checkpoint = items.length
@@ -282,7 +290,7 @@ export class SqliteCommerceStore implements CommerceStore, EventReader {
           .prepare(
             'INSERT INTO commerce_receipts VALUES (?,?,?,?) ON CONFLICT(tenant,operation) DO UPDATE SET expires=excluded.expires, receipt=excluded.receipt',
           )
-          .run(ctx.tenant, op, natural(now + l.replayMs), JSON.stringify(receipt));
+          .run(ctx.tenant, op, natural(now + l.replayMs), stored(receipt, storedRowCeiling));
         checkAbort(s);
         validAt(change, this.#now());
         return receipt;

@@ -53,6 +53,8 @@ test('key-source contract and independent binary HMAC framing vector', async () 
   await keys.close();
 });
 test('malformed headers, excessive candidates, wrong scope, skew and source errors fail closed', async () => {
+  assert.deepEqual(signatureFields(header, header.length), signatureFields(header));
+  assert.throws(() => signatureFields(header, header.length - 1), { code: 'invalid' });
   for (const invalid of [
     `${header},ts=100`,
     header.replace('ts=100', 'ts=00'),
@@ -134,7 +136,10 @@ test('operational failures deny with their own codes; bad deliveries deny as ver
   }
   const capacityError = new CapacityError();
   const v = new WebhookVerifier(failing(capacityError), clock);
-  await assert.rejects(v.verify(ctx, 'payments', raw, fields, signal), (e) => e === capacityError);
+  await assert.rejects(
+    v.verify(ctx, 'payments', raw, fields, signal),
+    (e) => e instanceof CommerceError && e.code === 'capacity' && e !== capacityError,
+  );
   await v.close();
   // The verifier's own concurrency bound refuses with capacity.
   let release = () => {};

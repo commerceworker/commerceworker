@@ -1,5 +1,5 @@
 import { checkAbort } from './check-abort.ts';
-import { CommerceError } from './commerce-error.ts';
+import { operationError } from './commerce-error.ts';
 import { type Clock, integer, type Operation } from './contracts.ts';
 
 /** Bounds for RetryingOperation. Only `transient` failures are retried. */
@@ -32,12 +32,19 @@ export class RetryingOperation<I, O> implements Operation<I, O> {
     for (let n = 1; ; n++) {
       checkAbort(signal);
       try {
-        return await this.#inner.run(input, signal);
+        const value = await this.#inner.run(input, signal);
+        checkAbort(signal);
+        return value;
       } catch (e) {
         checkAbort(signal);
-        if (!(e instanceof CommerceError)) throw new CommerceError('internal', { cause: e });
-        if (e.retry !== 'retry' || n >= this.#attempts) throw e;
-        await this.#clock.sleep(Math.min(this.#maxMs, this.#baseMs * 2 ** (n - 1)), signal);
+        const safe = operationError(e);
+        if (safe.retry !== 'retry' || n >= this.#attempts) throw safe;
+        try {
+          await this.#clock.sleep(Math.min(this.#maxMs, this.#baseMs * 2 ** (n - 1)), signal);
+        } catch (error) {
+          checkAbort(signal);
+          throw operationError(error);
+        }
       }
     }
   }

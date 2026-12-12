@@ -95,7 +95,7 @@ export function encodeMoney(value: Money, limits?: MoneyLimits): WireMoney {
   return { currency: m.currency, minor: String(m.minor) };
 }
 /** Decodes a wire amount. Only a plain object with exactly `currency` and `minor` is accepted. */
-export function decodeMoney(value: WireMoney, limits?: MoneyLimits): Money {
+export function decodeMoney(value: unknown, limits?: MoneyLimits): Money {
   fields(value, ['currency', 'minor']);
   const digits = digitsOf(limits);
   const { currency: code, minor } = value;

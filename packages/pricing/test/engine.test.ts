@@ -361,3 +361,48 @@ test('catalog refusals keep their error class', async () => {
   });
   await assert.rejects(foreign.quote(request, signal), { code: 'invalid' });
 });
+
+test('tax quotes bind zone and service to the request', async () => {
+  for (const patch of [{ zone: 'elsewhere' }, { service: null }]) {
+    const { options, request } = fixture();
+    await using engine = new QuoteEngine({
+      ...options,
+      tax: {
+        quote: async (...args) => ({
+          ...(await options.tax.quote(...args)),
+          ...patch,
+        }),
+      },
+    });
+    await assert.rejects(engine.quote(request, signal), { code: 'invalid' });
+  }
+});
+test('one tax component can charge different rates on disjoint lines', async () => {
+  for (const overlap of [false, true]) {
+    const { options, request } = fixture();
+    await using engine = new QuoteEngine({
+      ...options,
+      tax: {
+        quote: async (...args) => {
+          const quote = await options.tax.quote(...args);
+          const bucket = quote.buckets[0]!;
+          return {
+            ...quote,
+            buckets: [
+              { ...bucket, lines: bucket.lines.slice(0, 1), total: money(10n, usd) },
+              {
+                ...bucket,
+                bps: 2000,
+                lines: bucket.lines.slice(overlap ? 0 : 1),
+                total: money(overlap ? 60n : 40n, usd),
+              },
+            ],
+          };
+        },
+      },
+    });
+    const pending = engine.quote(request, signal);
+    if (overlap) await assert.rejects(pending, { code: 'invalid' });
+    else assert.equal((await pending).totals.additionalTax.minor, 50n);
+  }
+});

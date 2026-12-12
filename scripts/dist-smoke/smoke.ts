@@ -61,6 +61,7 @@ export async function smoke(): Promise<string[]> {
       reader: new MemoryEventReader(suiteStore),
       now: () => suiteClock.now(),
       advance: (ms) => suiteClock.advance(ms),
+      advanceDuringCommit: (ms) => suiteClock.advanceAfterNextRead(ms),
       close: (s) => suiteStore.close(s),
     };
   }, new AbortController().signal);

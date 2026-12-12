@@ -98,6 +98,8 @@ export class MemoryRateTable extends FixtureTable<RatePolicy> implements TaxProv
     );
     return {
       tenant: p.tenant,
+      zone: scope.zone,
+      service: scope.service,
       revision: p.revision,
       policy: p.policy,
       expiresAt: p.expiresAt,

@@ -456,3 +456,5 @@ Each phase must pass the applicable static, source-runtime, packed-runtime, size
 5. **Dependency requests: none.** No external runtime or peer dependency is proposed, including jose, the MCP SDK or quickjs-wasi. The five dev tools listed above are the complete proposed external toolset. Property tests use deterministic TypeScript generators and Node's built-in assertions. No property library, ORM, vendor SDK or release-management tool needs approval.
 
 The package names, manifests and examples in this workspace use `@commerceworker`. The decisions above remain recorded for owner review.
+
+Checkout verifies the complete inventory hold against guarded stock snapshots and verifies the payment preparation against the requested components before merging either change. Order placement confirms authorized payments with the processor and guards the observed payment version. Tax quotes echo the selected zone and service.

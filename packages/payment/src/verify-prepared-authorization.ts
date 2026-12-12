@@ -34,6 +34,7 @@ export async function verifyPreparedAuthorization(
   signal: AbortSignal,
   maxComponents: number = defaultComponentLimit,
   retentionMs?: number,
+  verifiedAt?: number,
 ): Promise<void> {
   checkAbort(signal);
   const command = checkedCommand(input);
@@ -62,8 +63,18 @@ export async function verifyPreparedAuthorization(
     const matches = (k: { kind: string; id: string }) => k.kind === kind && k.id === id;
     requireValid(
       guards.filter((g) => matches(g.key) && g.expected === 0).length === 1 &&
-        facts.filter((f) => matches(f.key) && f.type === fact && f.schemaVersion === 1).length ===
-          1,
+        facts.filter(
+          (f) =>
+            matches(f.key) &&
+            f.type === fact &&
+            f.schemaVersion === 1 &&
+            encodeCanonicalJson(f.payload) ===
+              encodeCanonicalJson(
+                kind === 'payment'
+                  ? { attemptId, kind: 'authorize', amount: expected.amount }
+                  : { paymentId: expected.paymentId, kind: 'authorize' },
+              ),
+        ).length === 1,
     );
     const found = writes.filter((w) => matches(w.key) && w.schemaVersion === 1);
     requireValid(found.length === 1);
@@ -107,8 +118,14 @@ export async function verifyPreparedAuthorization(
       attempt.stopped === undefined &&
       attempt.parked === undefined &&
       attempt.submitBefore <= deadline &&
+      attempt.preparedAt === entry.dueAt &&
       attempt.missingUntil !== undefined &&
-      (retention === undefined || attempt.missingUntil <= attempt.submitBefore + retention) &&
+      (retention === undefined ||
+        attempt.missingUntil - retention <=
+          Math.min(
+            natural(entry.dueAt),
+            verifiedAt === undefined ? attempt.submitBefore : natural(verifiedAt),
+          )) &&
       change.validUntil !== undefined &&
       natural(change.validUntil) <= attempt.submitBefore &&
       entry.queue === 'payment_recovery' &&

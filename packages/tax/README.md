@@ -31,3 +31,5 @@ apportionTax(bucket, bucket.rounding, 101, { includedBps: 1000, tolerance: 0 })
 ```
 
 testTaxProvider also checks that a quote echoes the requested line bases exactly, that its buckets reconcile to their stated rates, that half-cent lines round differently by line and by invoice, and that a consumer rejects a bucket after its rate or basis is altered.
+
+A tax quote echoes the request’s zone and selected service (including a null service). A provider may return different rates for the same component and jurisdiction on disjoint sets of lines. Each line can occur once per component and jurisdiction. Lines grouped into one bucket must share the same combined included rate. The in-memory table applies each configured rate to all matching lines of its tax class.

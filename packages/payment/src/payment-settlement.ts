@@ -9,23 +9,19 @@ import type { Attempt, ParkReason } from './attempt.ts';
 import {
   decidePayment,
   decideRefund,
-  decodeRefund,
   type PaymentResult,
   type PrivatePaymentResult,
-  refundAllocation,
-  storedComponentCeiling,
 } from './model.ts';
-import {
-  key,
-  type PaymentRecords,
-  reconciliationQueue,
-  recoveryQueue,
-  refundKey,
-  sameRefundLines,
-} from './payment-records.ts';
+import { key, type PaymentRecords, reconciliationQueue, recoveryQueue } from './payment-records.ts';
 import type { PaymentRecoveryPolicy } from './payment-recovery-policy.ts';
-import type { ProcessorOutcome } from './provider.ts';
+import type { AttemptLookup, ProcessorOutcome } from './provider.ts';
 import { ReconciliationRequiredError } from './reconciliation-required-error.ts';
+
+// A zero-value refund consumes units locally and has no processor transaction to claim.
+export type SettlementOutcome =
+  | ProcessorOutcome
+  | (AttemptLookup &
+      Readonly<{ kind: 'refund'; status: 'succeeded'; externalId?: never; challengeRef?: never }>);
 
 /** How a processor outcome applies to an attempt. */
 export type Settlement =
@@ -51,7 +47,7 @@ export class PaymentSettlement {
     ctx: Context,
     a: Attempt,
     version: number,
-    reply: ProcessorOutcome,
+    reply: SettlementOutcome,
     s: AbortSignal,
   ): Promise<PrivatePaymentResult> {
     const settlement = await this.settle(ctx, a, version, reply, s, false);
@@ -126,7 +122,7 @@ export class PaymentSettlement {
     ctx: Context,
     a: Attempt,
     version: number,
-    reply: ProcessorOutcome,
+    reply: SettlementOutcome,
     s: AbortSignal,
     manual: boolean,
   ): Promise<Settlement> {
@@ -147,23 +143,15 @@ export class PaymentSettlement {
     let next = p;
     if (terminal || status !== a.result.status) {
       if (l.kind === 'refund') {
-        requireValid(p.state === 'captured' && a.result.refundId);
-        const targetRefund = refundKey(l.attemptId, a.result.refundId);
-        const row = await this.#records.load(ctx, targetRefund, s);
-        requireValid(row);
-        const refund = decodeRefund(row.value, storedComponentCeiling);
-        requireValid(
-          refund.attemptId === l.attemptId &&
-            refund.state === 'pending' &&
-            refund.id === a.result.refundId &&
-            refund.paymentId === p.id &&
-            refund.amount.currency === l.amount.currency &&
-            refund.amount.minor === l.amount.minor &&
-            sameRefundLines(refund.lines, a.lines),
-        );
+        requireValid(a.result.refundId);
         const fact = status === 'succeeded' ? 'succeeded' : 'declined';
-        const allocations = refundAllocation(p, a.lines, fact);
-        requireValid(allocations.amount.minor === l.amount.minor);
+        const { targetRefund, row, allocations } = await this.#records.reservedRefund(
+          ctx,
+          a,
+          p,
+          fact,
+          s,
+        );
         next = { ...p, version: natural(p.version + 1), components: allocations.components };
         const state = decideRefund('pending', fact);
         parts.push(

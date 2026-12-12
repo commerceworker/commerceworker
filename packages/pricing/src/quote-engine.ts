@@ -185,6 +185,8 @@ export class QuoteEngine {
       o.clock,
       o.timeoutMs ?? 15000,
       o.maxConcurrent ?? 16,
+      (error) =>
+        error instanceof CommerceError ? error : new CommerceError('internal', { cause: error }),
     );
     this.#lines = integer(o.maxLines ?? 100, 1, 10000);
     this.#rules = integer(o.maxRules ?? 32, 1, 1000);
@@ -352,7 +354,12 @@ export class QuoteEngine {
       lines: echoedLines,
       buckets: taxBuckets,
     } = tax;
-    requireValid(taxTenant === ctx.tenant && taxPolicy === policy);
+    requireValid(
+      taxTenant === ctx.tenant &&
+        taxPolicy === policy &&
+        tax.zone === zone &&
+        tax.service === service,
+    );
     const taxRevision = identifier(taxedRevision);
     expiresAt = Math.min(expiresAt, natural(taxExpiry, 0));
     const bases = uniqueIndex(taxLines, (l) => l.id, this.#lines + 1);
@@ -371,6 +378,7 @@ export class QuoteEngine {
     const echoed = boundedList(echoedLines, this.#lines + 1).map(verifiedLine);
     requireValid(uniqueIndex(echoed, (l) => l.id, this.#lines + 1).size === bases.size);
     // Copy each provider bucket once. Amounts are copied and checked by apportionTax.
+    let remainingTaxLines = bases.size * this.#components;
     const copies = boundedList(taxBuckets, bases.size * this.#components).map((source) => {
       record(source);
       const {
@@ -387,6 +395,8 @@ export class QuoteEngine {
       } = source;
       requireValid(inclusion === 'included' || inclusion === 'additional');
       record(total);
+      requireValid(Array.isArray(bucketLines) && bucketLines.length <= remainingTaxLines);
+      remainingTaxLines -= bucketLines.length;
       return {
         jurisdiction: identifier(jurisdiction),
         component: identifier(component),
@@ -400,25 +410,31 @@ export class QuoteEngine {
         ...(providerAmounts === undefined ? {} : { amounts: providerAmounts }),
       };
     });
-    // Rates apply to the pre-tax base: the sum of a class's included rates sets the divisor.
+    // Rates apply to the pre-tax base: each line’s combined included rate sets its divisor.
     const includedBps = new Map<string, number>();
     for (const b of copies)
       if (b.inclusion === 'included')
-        includedBps.set(b.taxClass, (includedBps.get(b.taxClass) ?? 0) + b.bps);
+        for (const l of b.lines) includedBps.set(l.id, (includedBps.get(l.id) ?? 0) + b.bps);
     const amounts = new Map<string, { included: bigint; additional: bigint; count: number }>();
     const taxes: TaxDetail[] = [];
     const buckets = new Set<string>();
+    const covered = new Set<string>();
     for (const bucket of copies) {
-      const key = [bucket.jurisdiction, bucket.component, bucket.taxClass].join('/');
+      const key = [bucket.jurisdiction, bucket.component, bucket.taxClass, bucket.bps].join('/');
       requireValid(!buckets.has(key));
       buckets.add(key);
       for (const l of bucket.lines) {
+        const coverage = [bucket.jurisdiction, bucket.component, l.id].join('/');
+        requireValid(!covered.has(coverage));
+        covered.add(coverage);
         const current = amounts.get(l.id) ?? { included: 0n, additional: 0n, count: 0 };
         requireValid(++current.count <= this.#components);
         amounts.set(l.id, current);
       }
+      const rates = new Set(bucket.lines.map((l) => includedBps.get(l.id) ?? 0));
+      requireValid(rates.size === 1);
       const parts = apportionTax(bucket, bucket.rounding, this.#lines + 1, {
-        includedBps: includedBps.get(bucket.taxClass) ?? 0,
+        includedBps: includedBps.get(bucket.lines[0]!.id) ?? 0,
         tolerance: this.#taxTolerance,
       });
       for (const part of parts) {

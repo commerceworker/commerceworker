@@ -48,10 +48,11 @@ export class PaymentRecoveryPolicy {
    * become conclusive. Attempts without a recorded cutoff use the latest time it could have been.
    */
   retainedUntil(a: Attempt): number {
-    return Math.max(
-      a.submitBefore,
-      a.missingUntil ?? Math.min(Number.MAX_SAFE_INTEGER, a.submitBefore + this.retentionMs),
+    const latest = Math.min(
+      Number.MAX_SAFE_INTEGER,
+      (a.preparedAt ?? a.submitBefore) + this.retentionMs,
     );
+    return Math.min(a.missingUntil ?? latest, latest);
   }
   /**
    * Interprets a `missing` lookup that started at `startedAt` and returned at `finishedAt`.
@@ -65,12 +66,14 @@ export class PaymentRecoveryPolicy {
     const pending = a.result.status === 'pending';
     if (
       pending &&
+      a.preparedAt !== undefined &&
       a.missingUntil !== undefined &&
       startedAt >= a.submitBefore &&
-      finishedAt < a.missingUntil
+      finishedAt < this.retainedUntil(a)
     )
       return 'declined';
-    if (pending && !a.stopped && finishedAt < a.submitBefore) return 'submit';
+    if (pending && !a.stopped && finishedAt < Math.min(a.submitBefore, this.retainedUntil(a)))
+      return 'submit';
     if (startedAt >= this.retainedUntil(a)) return 'park';
     return 'wait';
   }

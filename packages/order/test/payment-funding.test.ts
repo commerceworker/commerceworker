@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { money } from '@commerceworker/money';
 import { archiveQuote, paymentComponents } from '@commerceworker/order';
-import type { PaymentProvider } from '@commerceworker/payment';
+import type { AttemptLookup, PaymentProvider } from '@commerceworker/payment';
 import type { MemoryPaymentProcessor } from '@commerceworker/payment/testing';
 import { ctx, type Harness, harness, s, standardQuote } from './fixture.ts';
 
@@ -167,4 +167,18 @@ test('a settled freight refund does not block dispatch', async () => {
   const o = await allocate(h, 1, 'a', 'A', 2);
   await h.refund('shipping', [{ component: 'freight', units: 1 }]);
   assert.equal((await dispatch(h, o.version, 'a')).lines[0]?.dispatched, 2);
+});
+
+test('direct placement requires a currently confirmed authorization', async () => {
+  for (const status of ['unknown', 'expired'] as const) {
+    const h = await harness(await standardQuote());
+    const approval = await h.authorize();
+    const row = await h.store.load(ctx, { kind: 'payment_attempt', id: approval.attemptId }, s);
+    const lookup = row!.value.lookup as unknown as AttemptLookup;
+    if (status === 'expired') await h.processor.expire(lookup, s);
+    else h.processor.answerLookups(lookup, status);
+    await assert.rejects(h.place(), { code: status === 'expired' ? 'invalid' : 'transient' });
+    assert.equal(await h.orders.load(ctx, 'order', s), null);
+    assert.equal((await h.inventory.load(ctx, 'hold', s))?.state, 'held');
+  }
 });

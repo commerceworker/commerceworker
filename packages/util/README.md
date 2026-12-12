@@ -30,3 +30,5 @@ Every error is a `CommerceError` with a stable `code` and a `retry` class:
 `internal` covers any thrown value that is not a `CommerceError`, such as an adapter bug or network failure. An error's `cause` keeps only the code and retry class of the original failure, never its message. `safeDiagnostic(error)` returns the same `{ code, retry }` pair.
 
 Use `identifier`, `context`, `natural`, `fields` and `requireValid` to validate untrusted input: they throw `CommerceError('invalid')`. `id` and `integer` throw `TypeError` and `RangeError`, and are meant for constructor options and constants.
+
+Operation decorators check cancellation again before returning a successful result. They rebuild adapter failures from their diagnostic codes. The optional fifth argument to `TimedOperation` is an error mapper for trusted domain operations that need to preserve a more specific error class.

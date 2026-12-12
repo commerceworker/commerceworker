@@ -56,8 +56,13 @@ const inconclusive: Record<
   throws: () => Promise.reject(Error('processor offline')),
   missing: (input) => ({ ...input, status: 'missing' }),
   declined: (input) => ({ ...input, status: 'declined' }),
-  mismatchedId: (_input, real) => ({ ...real, status: 'expired', externalId: 'other' }),
-  mismatchedAccount: (_input, real) => ({ ...real, account: 'elsewhere', status: 'expired' }),
+  mismatchedId: (input) => ({ ...input, status: 'expired', externalId: 'other' }),
+  mismatchedAccount: (input) => ({
+    ...input,
+    account: 'elsewhere',
+    status: 'expired',
+    externalId: 'other',
+  }),
 };
 for (const [name, answer] of Object.entries(inconclusive)) {
   test(`checkout-style resume returns the approval while the expiry lookup is ${name}`, async () => {
@@ -171,6 +176,7 @@ test('verifyPreparedAuthorization rejects anything beyond the exact prepared cha
       ...p.change,
       facts: [...p.change.facts, { key: other, type: 'other.fact', schemaVersion: 1, payload: {} }],
     },
+    changedPayload: { ...p.change, facts: p.change.facts.map((f) => ({ ...f, payload: {} })) },
     renamedFact: {
       ...p.change,
       facts: p.change.facts.map((f) =>
@@ -189,7 +195,8 @@ test('verifyPreparedAuthorization rejects anything beyond the exact prepared cha
         w === attempt ? { ...w, value: { ...w.value, missingUntil } } : w,
       ),
     }) as unknown as JsonObject;
-  await verify(farther(value.submitBefore + 1000));
+  await verify(farther(clock.now() + 1000));
+  await assert.rejects(verify(farther(value.submitBefore + 1000)), { code: 'invalid' });
   await assert.rejects(verify(farther(value.submitBefore + 1001)), { code: 'invalid' });
   // Without the provider retention only the structural checks apply.
   await verify(farther(value.submitBefore + 1001), null);
@@ -753,7 +760,10 @@ test('memory processor fixtures forget after retention, expire approvals and ans
     amount: { currency: 'USD', minor: '5' },
     parent: null,
   };
-  const reply = await processor.submit({ ...lookup, vaultId: 'vm_fixture', submitBefore: 50 }, s);
+  const reply = await processor.submit(
+    { ...lookup, kind: 'authorize', parent: null, vaultId: 'vm_fixture', submitBefore: 50 },
+    s,
+  );
   assert.equal(reply.status, 'succeeded');
   processor.answerLookups(lookup, 'pending');
   assert.equal((await processor.lookup(lookup, s)).status, 'pending');
@@ -781,4 +791,36 @@ test('memory processor fixtures forget after retention, expire approvals and ans
     () => new MemoryPaymentProcessor(clock, { forgetAfterRetention: 1 as never }),
     TypeError,
   );
+});
+
+test('a missing attempt cannot submit on behalf of another active authorization', async () => {
+  const { clock, store, processor } = fixture();
+  const { provider, state } = blockingProvider(processor, 100);
+  await using service = new PaymentService(store, provider, clock);
+  const { prepared: p } = await prepared(service, clock);
+  await commitPrepared(store, p);
+  const load = store.load.bind(store);
+  store.load = async (...args) => {
+    const row = await load(...args);
+    return args[1].kind === 'payment' && row
+      ? { ...row, value: { ...row.value, active: 'another_attempt' } }
+      : row;
+  };
+  await assert.rejects(service.reconcile(ctx, p.result.attemptId, s), { code: 'invalid' });
+  assert.equal(state.submissions, 0);
+});
+test('absence cannot decline an older attempt without a preparation timestamp', async () => {
+  const { clock, store, processor } = fixture();
+  const { provider, state } = blockingProvider(processor, 100);
+  await using service = new PaymentService(store, provider, clock);
+  const { prepared: p } = await prepared(service, clock);
+  const writes = p.change.writes.map((w) => {
+    if (w.key.kind !== 'payment_attempt') return w;
+    const { preparedAt: _at, ...value } = w.value;
+    return { ...w, value };
+  });
+  await commitPrepared(store, { ...p, change: { ...p.change, writes } });
+  clock.advance(6);
+  assert.equal((await service.reconcile(ctx, p.result.attemptId, s)).status, 'pending');
+  assert.equal(state.submissions, 0);
 });

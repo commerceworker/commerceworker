@@ -35,3 +35,5 @@ Cancelling a wholly undispatched order releases its stock and persists an item i
 | `snapshotBytes` | 128 KiB | 4 MiB     | Canonical size of the archived quote at placement |
 
 The constructor throws `RangeError` when `snapshotBytes` is smaller than 1,024 + 256 × `lines` + 352 × `allocations` bytes, and `TypeError` for an unknown option. Configured limits apply when admitting new data; stored records are read against the ceilings. Store snapshot and transaction limits also apply. Configure larger workloads on both the order service and the backing store. A quote can carry one tax allocation per line and tax component, so a pricing engine allowing 100 lines and 8 components can issue up to 800. Set `allocations` (and `snapshotBytes`) to cover the largest quote your pricing configuration can produce, or checkout refuses it with `capacity` when pricing.
+
+Before placing an order against an authorization, the service confirms it with the processor and guards the observed payment version in the order commit. An inconclusive lookup returns a transient error. An expired authorization prevents placement.

@@ -9,8 +9,12 @@ export type AttemptLookup = Readonly<{
   amount: Amount;
   parent: string | null;
 }>;
-export type ProcessorCommand = AttemptLookup &
-  Readonly<{ vaultId: string | null; submitBefore: number }>;
+export type ProcessorCommand = Omit<AttemptLookup, 'kind' | 'parent'> &
+  Readonly<{ submitBefore: number }> &
+  (
+    | Readonly<{ kind: 'authorize'; parent: null; vaultId: string }>
+    | Readonly<{ kind: Exclude<Kind, 'authorize'>; parent: string; vaultId: null }>
+  );
 export type Outcome =
   | 'missing'
   | 'unknown'
@@ -20,7 +24,16 @@ export type Outcome =
   | 'declined'
   | 'expired';
 export type ProcessorOutcome = AttemptLookup &
-  Readonly<{ status: Outcome; externalId?: string; challengeRef?: string }>;
+  (
+    | Readonly<{ status: 'succeeded'; externalId: string; challengeRef?: never }>
+    | Readonly<{ status: 'challenge'; challengeRef: string; externalId?: never }>
+    | Readonly<{ status: 'expired'; externalId?: string; challengeRef?: never }>
+    | Readonly<{
+        status: 'missing' | 'unknown' | 'pending' | 'declined';
+        externalId?: never;
+        challengeRef?: never;
+      }>
+  );
 export interface PaymentProvider {
   readonly retentionMs: number;
   submit(input: ProcessorCommand, signal: AbortSignal): Promise<ProcessorOutcome>;
@@ -42,7 +55,9 @@ export function lookupInput(v: AttemptLookup): AttemptLookup {
     parent,
   };
 }
-export function processorCommand(v: ProcessorCommand): ProcessorCommand {
+export function processorCommand(
+  v: AttemptLookup & { readonly vaultId: string | null; readonly submitBefore: number },
+): ProcessorCommand {
   fields(v, [
     'tenant',
     'account',
@@ -56,10 +71,21 @@ export function processorCommand(v: ProcessorCommand): ProcessorCommand {
   ]);
   const lookup = lookupInput(v);
   requireValid(v.kind === 'authorize' || v.vaultId === null);
+  const submitBefore = natural(v.submitBefore);
+  if (lookup.kind === 'authorize')
+    return {
+      ...lookup,
+      kind: lookup.kind,
+      parent: null,
+      vaultId: methodRef(v.vaultId),
+      submitBefore,
+    };
   return {
     ...lookup,
-    vaultId: v.kind === 'authorize' ? methodRef(v.vaultId) : null,
-    submitBefore: natural(v.submitBefore),
+    kind: lookup.kind,
+    parent: identifier(lookup.parent),
+    vaultId: null,
+    submitBefore,
   };
 }
 export function outcome(v: ProcessorOutcome, expected: AttemptLookup): ProcessorOutcome {

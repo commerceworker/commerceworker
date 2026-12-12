@@ -139,7 +139,7 @@ export function archiveQuote(
   };
   const offer = q.service;
   requireValid((offer !== null) === lines.some((l) => l.kind === 'physical'));
-  if (offer) {
+  if (offer !== null) {
     fields(offer, ['id', 'revision', 'zone', 'tenant', 'expiresAt', 'charge', 'taxClass']);
     requireValid(
       offer.tenant === q.tenant &&
@@ -169,7 +169,7 @@ export function archiveQuote(
       component: identifier(t.component),
       jurisdiction: identifier(t.jurisdiction),
       taxClass: identifier(t.taxClass),
-      bps: natural(t.bps),
+      bps: natural(t.bps, 0, 10000),
       method: t.method,
       rounding: t.rounding,
       inclusion: t.inclusion,

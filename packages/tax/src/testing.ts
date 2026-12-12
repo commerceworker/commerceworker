@@ -33,7 +33,11 @@ function rejected(buckets: readonly TaxBucket[]): boolean {
 }
 /** Asserts that the quote echoes exactly the requested lines and bases. */
 function echoes(request: TaxRequest, result: TaxQuote): void {
-  requireValid(result.lines.length === request.lines.length);
+  requireValid(
+    result.zone === request.zone &&
+      result.service === request.service &&
+      result.lines.length === request.lines.length,
+  );
   for (const line of request.lines) {
     const echoed = result.lines.find((l) => l.id === line.id);
     requireValid(

@@ -5,6 +5,7 @@ import {
   checkedCommand,
   checkedVersion,
   commandDigest,
+  encodeCanonicalJson,
   type Json,
   mergeMutations,
   type Prepared,
@@ -13,7 +14,7 @@ import {
   VersionConflictError,
   writeEntity,
 } from '@commerceworker/events';
-import { type InventoryService, verifyReservationHold } from '@commerceworker/inventory';
+import { type InventoryService, verifyPreparedHold } from '@commerceworker/inventory';
 import type { OrderService } from '@commerceworker/order';
 import {
   type PaymentService,
@@ -139,6 +140,11 @@ export class CheckoutService {
       typeof o.quotes?.quote !== 'function' ||
       typeof o.payments?.prepareAuthorization !== 'function' ||
       typeof o.payments.reverse !== 'function' ||
+      typeof o.payments.reconcile !== 'function' ||
+      typeof o.payments.prepareStopAuthorization !== 'function' ||
+      typeof o.payments.load !== 'function' ||
+      typeof o.inventory?.load !== 'function' ||
+      typeof o.inventory.prepareSettlement !== 'function' ||
       typeof o.inventory?.prepareReserve !== 'function' ||
       typeof o.orders?.preparePlacement !== 'function' ||
       typeof o.orders.checkQuote !== 'function' ||
@@ -150,6 +156,8 @@ export class CheckoutService {
         throw new TypeError('Invalid cart limits');
       knownKeys(o.cartLimits, CART_KEYS, 'cart limit');
     }
+    integer(o.payments.maxComponents);
+    integer(o.payments.retentionMs);
     this.#inventory = o.inventory;
     this.#payments = o.payments;
     this.#orders = o.orders;
@@ -448,26 +456,21 @@ export class CheckoutService {
       { ...request, lines: request.lines.map((line) => ({ ...line })) },
       active,
     );
-    const verifyHold = (value: unknown) =>
-      verifyReservationHold(
-        ctx.tenant,
-        request,
-        value,
-        request.lines.length,
-        this.#cart.maxQuantity,
-      );
-    const held = verifyHold(hold.result);
-    const write = hold.change.writes.find(
-      (w) => w.key.kind === 'reservation' && w.key.id === checkoutId,
-    );
-    requireValid(
-      write && write.schemaVersion === 1 && verifyHold(write.value).expiresAt === held.expiresAt,
+    const { result: held, change: expectedHold } = await verifyPreparedHold(
+      this.#store,
+      ctx,
+      request,
+      hold,
+      now,
+      active,
+      request.lines.length,
+      this.#cart.maxQuantity,
     );
     const deadline = Math.min(x.deadline, q.expiresAt, held.expiresAt, cart.result.expiresAt);
     requireValid(now < deadline && (q.totals.payable.minor === 0n) === (a.method === null));
     const parts = [
       cart.change,
-      hold.change,
+      expectedHold,
       guard(ctx, 'order', x.id, 0),
       guard(ctx, 'checkout_order', x.id, 0),
     ];
@@ -482,14 +485,16 @@ export class CheckoutService {
         amount: q.totals.payable,
         components: chargeComponents(q, this.#cart.maxLines),
       };
-      const payment = structuredClone(
-        await this.#payments.prepareAuthorization(
-          structuredClone(command),
-          structuredClone(authorization),
-          deadline,
-          active,
-        ),
+      const prepared = await this.#payments.prepareAuthorization(
+        structuredClone(command),
+        structuredClone(authorization),
+        deadline,
+        active,
       );
+      const verifiedAt = natural(this.#clock.now());
+      const payment = JSON.parse(
+        encodeCanonicalJson(prepared, { items: authorization.components.length * 12 + 256 }),
+      ) as typeof prepared;
       await verifyPreparedAuthorization(
         command,
         authorization,
@@ -498,6 +503,7 @@ export class CheckoutService {
         active,
         authorization.components.length,
         this.#payments.retentionMs,
+        verifiedAt,
       );
       parts.push(payment.change);
       attemptId = payment.result.attemptId;

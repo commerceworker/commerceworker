@@ -35,6 +35,8 @@ export interface StoreFixture {
   now(): number;
   /** Moves store-authoritative time forward by `ms`. */
   advance(ms: number): void | Promise<void>;
+  /** Advances authoritative time after the next commit first reads it and before publication. */
+  advanceDuringCommit(ms: number): void;
   /** Releases the backend. Idempotent. Afterwards every method refuses with `closed`. */
   close(signal: AbortSignal): Promise<void>;
 }
@@ -592,7 +594,29 @@ const cases: readonly Case[] = [
           'expired',
         ),
       );
-      const exact = await f.first.commit(shop, { ...early, validUntil: at + 1 }, signal);
+      const crossing = {
+        ...early,
+        validUntil: at + 1,
+        due: [{ queue: 'expiry', key: keyA, dueAt: at }],
+      };
+      await noEffect(
+        'validity: deadline crosses during commit',
+        f,
+        shop,
+        [keyA],
+        crossing,
+        signal,
+        async () => {
+          f.advanceDuringCommit(1);
+          await refuses(
+            'validity: publication checks the deadline',
+            (s) => f.first.commit(shop, crossing, s),
+            signal,
+            'expired',
+          );
+        },
+      );
+      const exact = await f.first.commit(shop, { ...early, validUntil: f.now() + 1 }, signal);
       expect(
         exact.revisions[0]?.expected === 1,
         'validity: now === validFrom and now < validUntil is accepted',

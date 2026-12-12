@@ -1,4 +1,10 @@
-import { type Clock, type Context, checkAbort, TimedOperation } from '@commerceworker/util';
+import {
+  type Clock,
+  CommerceError,
+  type Context,
+  checkAbort,
+  TimedOperation,
+} from '@commerceworker/util';
 import type {
   ChangeSet,
   CommerceStore,
@@ -55,11 +61,17 @@ export class TimedStore implements CommerceStore {
       clock,
       operationTimeoutMs,
       maxConcurrent,
+      (error) =>
+        error instanceof CommerceError ? error : new CommerceError('internal', { cause: error }),
     );
   }
   async withinDeadline<T>(work: (s: AbortSignal) => Promise<T>, signal: AbortSignal): Promise<T> {
     checkAbort(signal);
-    if (this.#activeSignals.has(signal)) return work(signal);
+    if (this.#activeSignals.has(signal)) {
+      const value = await work(signal);
+      checkAbort(signal);
+      return value;
+    }
     return (await this.#operations.run(work, signal)) as T;
   }
   async #call<T>(

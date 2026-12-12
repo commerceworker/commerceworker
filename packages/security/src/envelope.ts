@@ -30,8 +30,8 @@ export type VerifiedDelivery = Readonly<{
   body: Uint8Array;
   digest: string;
 }>;
-export function signatureFields(header: string): SignatureFields {
-  requireValid(typeof header === 'string' && header.length <= 2048);
+export function signatureFields(header: string, maxBytes = 2048): SignatureFields {
+  requireValid(typeof header === 'string' && header.length <= natural(maxBytes, 1));
   const values = new Map<string, string>();
   for (const part of header.split(',')) {
     const match = /^(v|id|kid|ts|mac)=([A-Za-z0-9_-]+)$/.exec(part);

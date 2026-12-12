@@ -16,6 +16,7 @@ test('two service instances share one commit boundary', async () => {
       reader: new MemoryEventReader(store),
       now: () => clock.now(),
       advance: (ms) => clock.advance(ms),
+      advanceDuringCommit: (ms) => clock.advanceAfterNextRead(ms),
       close: (signal) => store.close(signal),
     };
   }, new AbortController().signal);

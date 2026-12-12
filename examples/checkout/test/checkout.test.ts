@@ -795,13 +795,25 @@ test('checkout accepts only the requested warehouse hold before locking the cart
     f.checkout.execute(f.c('accept', 2), 'purchase', f.accept(quoted.quoteDigest!), s);
   const prepare = f.inventory.prepareReserve.bind(f.inventory);
   const checkpoint = (await f.db.read(f.ctx, null, 100, s)).checkpoint;
-  for (const mismatch of ['result', 'write', 'missing']) {
+  for (const mismatch of ['result', 'write', 'missing', 'stock', 'fact', 'due']) {
     f.inventory.prepareReserve = async (...args) => {
       const held = await prepare(...args);
       const wrong = {
         ...held.result,
         slices: held.result.slices.map((slice) => ({ ...slice, location: 'east' })),
       };
+      if (mismatch === 'stock')
+        return {
+          ...held,
+          change: {
+            ...held.change,
+            writes: held.change.writes.map((w) =>
+              w.key.kind === 'stock' ? { ...w, value: { ...w.value, onHand: 9999 } } : w,
+            ),
+          },
+        };
+      if (mismatch === 'fact') return { ...held, change: { ...held.change, facts: [] } };
+      if (mismatch === 'due') return { ...held, change: { ...held.change, due: [] } };
       if (mismatch === 'result') return { ...held, result: wrong };
       const writes =
         mismatch === 'missing'

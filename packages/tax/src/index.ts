@@ -44,6 +44,8 @@ export interface TaxBucket {
   readonly amounts?: readonly LineAmount[];
 }
 export interface TaxQuote {
+  readonly zone: string;
+  readonly service: string | null;
   readonly tenant: Id<'tenant'>;
   readonly policy: string;
   readonly revision: string;
@@ -57,7 +59,7 @@ export interface TaxProvider {
 /** How apportionTax reconciles a bucket's amounts with its stated rate. */
 export interface TaxReconciliation {
   /**
-   * Sum of the included rates, in basis points, of every bucket in the same tax class. Rates
+   * Sum of the included rates, in basis points, applicable to each line in the bucket. Rates
    * apply to the pre-tax base: basis * bps / (10000 + includedBps). Defaults to the bucket's own
    * rate when it is included and to 0 when it is additional.
    */

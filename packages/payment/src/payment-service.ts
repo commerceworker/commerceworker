@@ -15,6 +15,7 @@ import {
 } from '@commerceworker/events';
 import {
   type Clock,
+  CommerceError,
   type Context,
   checkAbort,
   context,
@@ -52,8 +53,14 @@ import {
 } from './payment-records.ts';
 import { PaymentRecoveryPolicy } from './payment-recovery-policy.ts';
 import { PaymentReversal, type ReversalNames } from './payment-reversal.ts';
-import { PaymentSettlement } from './payment-settlement.ts';
-import { lookupInput, outcome, type PaymentProvider, type ProcessorOutcome } from './provider.ts';
+import { PaymentSettlement, type SettlementOutcome } from './payment-settlement.ts';
+import {
+  lookupInput,
+  outcome,
+  type PaymentProvider,
+  type ProcessorOutcome,
+  processorCommand,
+} from './provider.ts';
 import { ReconciliationRequiredError } from './reconciliation-required-error.ts';
 
 export { paymentAttemptId };
@@ -413,7 +420,9 @@ export class PaymentService {
       lookup,
       inputDigest: digest,
       submitBefore: this.#policy.submitBefore(now, deadline),
-      ...(deadline === undefined ? {} : { missingUntil: this.#policy.missingUntil(now) }),
+      ...(deadline === undefined
+        ? {}
+        : { preparedAt: now, missingUntil: this.#policy.missingUntil(now) }),
       vaultId: a.kind === 'authorize' ? a.vaultId : null,
       lines,
       result,
@@ -501,6 +510,40 @@ export class PaymentService {
       return this.#expiry.observe(ctx, r.value, s);
     }, signal);
   }
+  /** Confirms the processor still recognizes the authorization funding this payment. */
+  async confirmAuthorization(
+    input: Context,
+    paymentId: string,
+    signal: AbortSignal,
+  ): Promise<Payment> {
+    const ctx = context(input);
+    return this.#store.withinDeadline(async (s) => {
+      const p = await this.#records.payment(ctx, identifier(paymentId), s);
+      requireValid(p?.state === 'authorized' && p.authorization);
+      const claim = await this.#records.load(
+        ctx,
+        key(
+          'processor_claim',
+          await commandDigest([ctx.tenant, p.account, 'authorize', p.authorization], s),
+        ),
+        s,
+      );
+      requireValid(claim);
+      const observed = await this.observeExpiry(
+        ctx,
+        identifier(claim.value.attemptId),
+        s,
+        p.account,
+      );
+      if (observed.status === 'inconclusive') throw new CommerceError('transient');
+      requireValid(
+        observed.status === 'active' &&
+          observed.payment.id === p.id &&
+          observed.payment.version === p.version,
+      );
+      return observed.payment;
+    }, signal);
+  }
   async #drive(
     ctx: Context,
     a: Attempt,
@@ -510,40 +553,64 @@ export class PaymentService {
     if (a.result.status === 'failed' || a.result.status === 'succeeded') return a.result;
     const original = a.lookup;
     await this.#records.paymentForAttempt(ctx, original, s);
-    let reply: ProcessorOutcome;
+    let reply: SettlementOutcome;
     let declinedFromAbsence = false;
     let park = false;
     if (original.kind === 'refund' && original.amount.minor === '0')
-      reply = { ...original, status: 'succeeded' };
-    else
+      reply = { ...original, kind: 'refund', status: 'succeeded' };
+    else {
+      const startedAt = this.#policy.now();
       try {
-        const startedAt = this.#policy.now();
         reply = outcome(await this.#processor.lookup(original, s), original);
-        const decision =
-          reply.status === 'missing'
-            ? this.#policy.absence(a, startedAt, this.#policy.now())
-            : null;
+      } catch {
+        checkAbort(s);
+        reply = { ...original, status: 'unknown' };
+      }
+      if (reply.status === 'missing') {
+        const decision = this.#policy.absence(a, startedAt, this.#policy.now());
         if (decision === 'declined') {
           declinedFromAbsence = true;
           reply = { ...original, status: 'declined' };
         } else if (decision === 'park') park = true;
         else if (decision === 'submit') {
+          try {
+            const payment = await this.#records.paymentForAttempt(ctx, original, s);
+            if (original.kind === 'refund')
+              await this.#records.reservedRefund(ctx, a, payment, 'succeeded', s);
+            else {
+              const state =
+                original.kind === 'authorize'
+                  ? 'authorizing'
+                  : original.kind === 'capture'
+                    ? 'capturing'
+                    : 'voiding';
+              requireValid(payment.active === original.attemptId && payment.state === state);
+            }
+          } catch (error) {
+            checkAbort(s);
+            const latest = await this.#records.attempt(ctx, original.attemptId, s);
+            if (latest && latest.version !== version) return latest.value.result;
+            throw error;
+          }
           const latest = await this.#records.attempt(ctx, original.attemptId, s);
           requireValid(latest);
           if (latest.version !== version) return latest.value.result;
-          if (this.#policy.now() < a.submitBefore)
-            reply = outcome(
-              await this.#processor.submit(
-                { ...original, vaultId: a.vaultId, submitBefore: a.submitBefore },
-                s,
-              ),
-              original,
-            );
+          if (this.#policy.now() < a.submitBefore) {
+            const command = processorCommand({
+              ...original,
+              vaultId: a.vaultId,
+              submitBefore: a.submitBefore,
+            });
+            try {
+              reply = outcome(await this.#processor.submit(command, s), original);
+            } catch {
+              checkAbort(s);
+              reply = { ...original, status: 'unknown' };
+            }
+          }
         }
-      } catch {
-        checkAbort(s);
-        reply = { ...original, status: 'unknown' };
       }
+    }
     if (park) return this.#settlement.park(ctx, a, version, 'absence', s);
     for (let retry = 0; ; retry++) {
       try {

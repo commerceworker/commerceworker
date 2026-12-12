@@ -236,3 +236,18 @@ test('conversion rejects an inconsistent stored cart lock before committing', as
   assert.equal(converted.status, 'converted');
   assert.deepEqual(await convert(), converted);
 });
+
+test('cancelling an open cart removes expiry and replays a single cancellation', async () => {
+  const { clock, store, service } = setup();
+  await service.apply(command('create', 0), 'cart', create, signal);
+  const cancel = () => service.apply(command('cancel', 1), 'cart', { kind: 'cancel' }, signal);
+  const result = await cancel();
+  assert.equal(result.status, 'cancelled');
+  clock.advance(10);
+  assert.deepEqual(await cancel(), result);
+  assert.deepEqual((await store.due(ctx, { queue: 'cart_expiry' }, signal)).items, []);
+  assert.equal(
+    (await store.read(ctx, null, 100, signal)).items.filter((e) => e.type === 'cart.cancel').length,
+    1,
+  );
+});

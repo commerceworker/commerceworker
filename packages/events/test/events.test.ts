@@ -31,6 +31,7 @@ const memoryFactory: StoreFactory = async (_signal, limits) => {
     reader: new MemoryEventReader(store),
     now: () => clock.now(),
     advance: (ms) => clock.advance(ms),
+    advanceDuringCommit: (ms) => clock.advanceAfterNextRead(ms),
     close: (s) => store.close(s),
   };
 };
@@ -367,6 +368,7 @@ test('timed clients pass the store contract and redact adapter errors', async ()
       reader,
       now: () => clock.now(),
       advance: (ms) => clock.advance(ms),
+      advanceDuringCommit: (ms) => clock.advanceAfterNextRead(ms),
       close: async (s) => {
         await Promise.all([first.close(s), second.close(s), reader.close(s), store.close(s)]);
       },
@@ -403,10 +405,13 @@ test('timed clients pass the store contract and redact adapter errors', async ()
       },
       clock,
     );
-    await assert.rejects(failing.commit(ctx, change, signal), (e: unknown) =>
-      error instanceof CommerceError && error.code === 'transient'
-        ? e instanceof CommerceError && e.code === 'transient' && e !== error
-        : e === error,
+    await assert.rejects(
+      failing.commit(ctx, change, signal),
+      (e: unknown) =>
+        e instanceof error.constructor &&
+        e instanceof CommerceError &&
+        e.code === error.code &&
+        e !== error,
     );
     await failing.close();
   }

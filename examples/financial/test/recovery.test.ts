@@ -128,7 +128,8 @@ test('an expiry notification remains due through a processor outage and settles 
         if (observation === 'offline') throw Error('offline');
         if (observation === 'unknown') return { ...input, status: 'unknown' };
         const reply = await processor.lookup(input, signal);
-        return { ...reply, status: 'expired' };
+        assert.equal(reply.status, 'succeeded');
+        return { ...input, status: 'expired', externalId: reply.externalId };
       },
     },
     clock,

@@ -15,6 +15,9 @@ function options(inventoryLines?: number): CheckoutOptions {
     quotes: { quote: never },
     payments: {
       maxComponents: 10,
+      retentionMs: 1000,
+      reconcile: never,
+      load: never,
       prepareAuthorization: never,
       prepareStopAuthorization: never,
       reverse: never,

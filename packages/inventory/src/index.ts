@@ -1,3 +1,4 @@
+export { verifyPreparedHold } from './hold-change.ts';
 export { InsufficientStockError } from './insufficient-stock-error.ts';
 export { InventoryBusyError } from './inventory-busy-error.ts';
 export type { ExpiryFailure } from './inventory-service.ts';
