@@ -1,0 +1,13 @@
+# Keeps the commit-pinned GitHub Actions current. npm dependencies are not updated here: new
+# versions go through the strict catalog in pnpm-workspace.yaml, and security alerts still apply.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns: ["*"]
+    commit-message:
+      prefix: ci
