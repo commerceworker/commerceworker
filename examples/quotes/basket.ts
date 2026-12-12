@@ -56,6 +56,17 @@ export function basketWithClock<C extends Clock>(count: number, clock: C, offerD
       charge: money(10n, code),
       taxClass: 'freight',
     },
+    {
+      // A slower alternative for the same service; a request selects it with `offer`.
+      id: 'ground-saver',
+      service: 'ground',
+      tenant: ctx.tenant,
+      zone: 'local',
+      revision: 's1',
+      expiresAt: offerDeadline ?? 600,
+      charge: money(4n, code),
+      taxClass: 'freight',
+    },
   ]);
   const tax = new MemoryRateTable([
     {

@@ -1033,6 +1033,16 @@ test('a quote the order service cannot place is refused before any payment exist
   await orders.close();
 });
 
+test('checkout prices and saves the shipping offer the request selects', async () => {
+  const f = await fixture();
+  await f.checkout.execute(f.c('create', 0), 'purchase', { kind: 'create', cartId: 'cart' }, s);
+  const request = { ...f.req, offer: 'ground-saver' };
+  await f.checkout.execute(f.c('quote', 1), 'purchase', { kind: 'quote', request }, s);
+  const quote = await f.checkout.quoted(f.ctx, 'purchase', null, s);
+  assert.equal(quote?.service?.id, 'ground-saver');
+  assert.equal(quote?.freight.charge.minor, 4n);
+});
+
 test('recovery advances past a failed checkout and retries it after its backoff', async () => {
   const f = await fixture();
   for (const name of ['a', 'b', 'c'])

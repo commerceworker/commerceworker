@@ -53,6 +53,11 @@ export interface QuoteRequest extends Omit<PriceRequest, 'at'> {
   readonly rules: readonly PromotionRule[];
   readonly zone: string;
   readonly service: string | null;
+  /**
+   * The shipping offer to charge, among those the provider returns for `service`. Defaults to the
+   * offer whose ID equals `service`. Must be absent or null when `service` is null.
+   */
+  readonly offer?: string | null;
   readonly taxPolicy: string;
 }
 export interface PricedLine extends PurchaseLine {

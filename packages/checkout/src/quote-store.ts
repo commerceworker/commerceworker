@@ -147,7 +147,7 @@ export class QuoteStore {
         q.zone === request.zone &&
         q.taxPolicy === request.taxPolicy &&
         q.rulesRevision === request.rulesRevision &&
-        (q.service?.id ?? null) === request.service &&
+        (q.service?.id ?? null) === (request.offer ?? request.service) &&
         q.lines.length === cart.lines.length,
     );
     for (const line of q.lines) {

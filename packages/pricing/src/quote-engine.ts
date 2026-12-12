@@ -106,6 +106,7 @@ function normalizedRequestDigest(input: QuoteRequest, signal: AbortSignal): Prom
     priceList,
     zone,
     service,
+    offer,
     taxPolicy: policy,
     rulesRevision,
     rules,
@@ -120,6 +121,7 @@ function normalizedRequestDigest(input: QuoteRequest, signal: AbortSignal): Prom
       priceList,
       zone,
       service,
+      ...(offer !== undefined ? { offer } : {}),
       policy,
       rulesRevision,
       rules,
@@ -216,6 +218,7 @@ export class QuoteEngine {
       zone,
       taxPolicy: policy,
       service,
+      offer: chosen,
     } = input;
     const inputDigest = await normalizedRequestDigest(input, signal);
     const ids = [...new Set(lines.map((l) => l.variantId))];
@@ -326,7 +329,7 @@ export class QuoteEngine {
           taxClass,
         };
       });
-      offer = selectOffer(scoped, service, at, this.#offers);
+      offer = selectOffer(scoped, chosen ?? service, at, this.#offers);
       expiresAt = Math.min(expiresAt, offer.expiresAt);
     } else requireValid(service === null);
     const taxLines: TaxLine[] = discounted.map((l) => ({

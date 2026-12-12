@@ -53,6 +53,7 @@ export function normalizeRequest(
     'rules',
     'zone',
     'service',
+    'offer',
     'taxPolicy',
   ]);
   fields(input.ctx, ['tenant', 'correlation']);
@@ -77,6 +78,10 @@ export function normalizeRequest(
     zone = identifier(input.zone),
     policy = identifier(input.taxPolicy),
     service = input.service === null ? null : identifier(input.service);
+  // Normalized away when it names the default offer, so such requests keep their digests.
+  const chosen = input.offer ?? null;
+  requireValid(service !== null || chosen === null);
+  const offer = chosen === null ? service : identifier(chosen);
   return {
     ctx,
     currency: code,
@@ -88,6 +93,7 @@ export function normalizeRequest(
     lines,
     zone,
     service,
+    ...(offer !== service ? { offer } : {}),
     taxPolicy: policy,
   };
 }

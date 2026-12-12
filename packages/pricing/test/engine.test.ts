@@ -421,3 +421,42 @@ test('a price request in a fund, settlement or accounting currency is refused', 
       code: 'currency',
     });
 });
+
+test('a request can choose among several offers for its service', async () => {
+  const { options, request } = fixture();
+  const rate = {
+    tenant: request.ctx.tenant,
+    zone: 'local',
+    revision: 's1',
+    expiresAt: 900,
+    taxClass: 'freight',
+  };
+  const shipping = new MemoryShippingTable([
+    { ...rate, id: 'ground', charge: money(10n, usd) },
+    { ...rate, id: 'ground-saver', service: 'ground', charge: money(5n, usd) },
+  ]);
+  await using engine = new QuoteEngine({ ...options, shipping });
+  const standard = await engine.quote(request, signal);
+  assert.equal(standard.service?.id, 'ground');
+  assert.equal(standard.freight.charge.minor, 10n);
+  const saver = await engine.quote({ ...request, offer: 'ground-saver' }, signal);
+  assert.equal(saver.service?.id, 'ground-saver');
+  assert.equal(saver.freight.charge.minor, 5n);
+  // Naming the default offer is the same request as omitting it.
+  assert.equal(
+    await quoteRequestDigest({ ...request, offer: 'ground' }, signal),
+    await quoteRequestDigest(request, signal),
+  );
+  assert.notEqual(
+    await quoteRequestDigest({ ...request, offer: 'ground-saver' }, signal),
+    await quoteRequestDigest(request, signal),
+  );
+  assert.equal(
+    saver.inputDigest,
+    await quoteRequestDigest({ ...request, offer: 'ground-saver' }, signal),
+  );
+  await assert.rejects(engine.quote({ ...request, offer: 'air' }, signal), { code: 'invalid' });
+  await assert.rejects(engine.quote({ ...request, service: null, offer: 'ground' }, signal), {
+    code: 'invalid',
+  });
+});
