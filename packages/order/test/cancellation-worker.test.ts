@@ -128,3 +128,39 @@ test('a reversal that needs merchant reconciliation parks the cancellation at on
   assert.equal(attempt?.state, 'parked');
   assert.equal(attempt?.reason, 'reconciliation');
 });
+
+test('a refund the processor keeps declining counts toward parking', async () => {
+  let refunds = 0;
+  const declining = (processor: MemoryPaymentProcessor): PaymentProvider => ({
+    retentionMs: processor.retentionMs,
+    lookup: (l, signal) => processor.lookup(l, signal),
+    submit: async (input, signal) => {
+      if (input.kind !== 'refund') return processor.submit(input, signal);
+      refunds++;
+      const { vaultId: _vault, submitBefore: _deadline, ...lookup } = input;
+      return { ...lookup, status: 'declined' };
+    },
+  });
+  const h = await harness(await standardQuote(), {}, declining);
+  await h.authorize();
+  await h.place();
+  await h.capture();
+  await h.orders.apply(h.c('cancel', 1), 'order', { kind: 'cancel' }, s);
+  await using worker = new OrderCancellationWorker({
+    ...h.deps,
+    maxFailures: 3,
+    retryBaseMs: 1000,
+    retryMaxMs: 1000,
+  });
+  const parked: string[] = [];
+  for (let run = 0; run < 6 && !parked.length; run++) {
+    parked.push(...(await worker.run(ctx, null, 10, s)).parked);
+    h.clock.advance(1000);
+  }
+  assert.deepEqual(parked, ['order']);
+  assert.equal(refunds, 3);
+  const attempt = await worker.attempt(ctx, 'order', s);
+  assert.equal(attempt?.state, 'parked');
+  assert.equal(attempt?.reason, 'unreversed');
+  assert.deepEqual(await due(h), []);
+});

@@ -40,7 +40,10 @@ export type OrderCancellationOptions = StoreTiming &
     slices?: number;
     /** Largest page `run` accepts. Default 100, at most 1,000. */
     page?: number;
-    /** Consecutive deferrals before an order is parked. Default 8, at most 100. */
+    /**
+     * Consecutive deferrals that are not a reversal still in flight before an order is parked.
+     * Default 8, at most 100.
+     */
     maxFailures?: number;
     /** First retry delay. Each further deferral doubles it. Default 60 seconds. */
     retryBaseMs?: number;
@@ -52,8 +55,12 @@ export type CancellationAttempt = Readonly<{
   orderVersion: number;
   failures: number;
   state: 'waiting' | 'parked';
-  /** `pending` when the payment reversal is not yet confirmed; otherwise the failure's code. */
-  reason: ErrorCode | 'pending';
+  /**
+   * Why the order could not finish: `pending` while a void or refund is still in flight at the
+   * processor, `unreversed` when none is in flight but the payment is still not reversed (for
+   * example a declined refund), otherwise the failed step's code. Only `pending` never parks.
+   */
+  reason: ErrorCode | 'pending' | 'unreversed';
 }>;
 export type OrderCancellationPage = Readonly<{
   cancelled: readonly string[];
@@ -70,7 +77,7 @@ function readAttempt(value: unknown, orderId: string): CancellationAttempt {
     value.orderId === orderId &&
       (state === 'waiting' || state === 'parked') &&
       typeof reason === 'string' &&
-      (reason === 'pending' || isErrorCode(reason)),
+      (reason === 'pending' || reason === 'unreversed' || isErrorCode(reason)),
   );
   return {
     orderId,
@@ -252,7 +259,9 @@ export class OrderCancellationWorker {
             cancelled.push(orderId);
             continue;
           }
-          reason = 'pending';
+          // Wait without limit only while a void or refund is in flight; a reversal that came
+          // back declined is retried, but counts toward parking.
+          reason = (await this.#inFlight(ctx, orderId, s)) ? 'pending' : 'unreversed';
         } catch (error) {
           checkAbort(s);
           if (error instanceof VersionConflictError) continue;
@@ -285,6 +294,13 @@ export class OrderCancellationWorker {
     const row = await this.#store.load(ctx, target, signal);
     checkedVersion(row, target);
     return row ? readAttempt(row.value, target.id) : null;
+  }
+  async #inFlight(ctx: Context, orderId: string, s: AbortSignal): Promise<boolean> {
+    const payment = await this.#payments.load(ctx, orderId, s);
+    return (
+      payment !== null &&
+      (payment.active !== null || payment.components.some((c) => c.reserved > 0))
+    );
   }
   async #defer(
     ctx: Context,

@@ -718,3 +718,21 @@ for (const kind of ['capture', 'void'] as const) {
     );
   });
 }
+
+test('a new authorization in a fund or settlement currency is refused before any effect', async () => {
+  const { service } = setup();
+  const clf = currency('CLF');
+  await assert.rejects(
+    service.execute(
+      c('authorize', 0),
+      {
+        ...auth,
+        amount: money(10n, clf),
+        components: [{ id: 'line', units: 3, amount: money(10n, clf) }],
+      },
+      s,
+    ),
+    { code: 'currency' },
+  );
+  assert.equal(await service.load(ctx, 'order', s), null);
+});

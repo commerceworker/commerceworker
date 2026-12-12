@@ -1,4 +1,11 @@
-import { currency, decodeMoney, encodeMoney, type Money, money } from '@commerceworker/money';
+import {
+  currency,
+  decodeMoney,
+  encodeMoney,
+  type Money,
+  money,
+  saleCurrency,
+} from '@commerceworker/money';
 import { boundedList, fields, identifier, natural, requireValid } from '@commerceworker/util';
 // One merchandise or freight charge and up to eight additional taxes per position.
 export const defaultComponentLimit: number = 101 * 9;
@@ -119,6 +126,9 @@ export function normalize(a: PaymentAction, tenant: string, max: number): Action
     const account = identifier(a.account);
     requireValid(a.method.tenant === tenant && a.method.account === account);
     const total = wire(a.amount);
+    // A new authorization opens new business: fund and settlement codes are refused. Stored
+    // payments in those codes stay readable, capturable, voidable and refundable.
+    saleCurrency(total.currency);
     const components = boundedList(a.components, max).map((c) => {
       fields(c, ['id', 'units', 'amount']);
       const m = wire(c.amount);
