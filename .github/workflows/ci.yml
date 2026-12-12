@@ -59,7 +59,10 @@ jobs:
   check:
     name: Lint, types, portability, size, tests
     needs: changes
-    if: needs.changes.outputs.code == 'true' || needs.changes.outputs.readme == 'true'
+    # Runs when classification failed, so a broken classifier cannot skip a required check.
+    if: >-
+      !cancelled() && (needs.changes.result != 'success' ||
+      needs.changes.outputs.code == 'true' || needs.changes.outputs.readme == 'true')
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -77,12 +80,18 @@ jobs:
       # Runs the same test files as `pnpm test`, with coverage thresholds.
       - run: pnpm coverage
 
-  runtimes:
-    name: Tests on Node 24, Node 26, Bun and Deno
+  runtime:
+    name: Tests on ${{ matrix.service }}
     needs: changes
-    if: needs.changes.outputs.code == 'true'
+    if: >-
+      !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.code == 'true')
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        # The compose.yaml services that `pnpm test:all` runs. Keep the two lists in step.
+        service: [node24, node26, bun, deno]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -92,14 +101,37 @@ jobs:
         with:
           node-version: 24
           cache: pnpm
+      # The containers resolve workspace packages through the host's node_modules symlinks.
       - run: pnpm install --frozen-lockfile
       # compose.yaml pins each runtime's image, so CI and local runs use the same versions.
-      - run: pnpm test:all
+      - run: node scripts/compose-run.ts "$SERVICE"
+        env:
+          SERVICE: ${{ matrix.service }}
+
+  # Branch protection requires this check name. It reports the matrix above as one result.
+  runtimes:
+    name: Tests on Node 24, Node 26, Bun and Deno
+    needs: [changes, runtime]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - env:
+          CHANGES: ${{ needs.changes.result }}
+          CODE: ${{ needs.changes.outputs.code }}
+          RESULT: ${{ needs.runtime.result }}
+        run: |
+          echo "classify=$CHANGES code=$CODE runtime=$RESULT"
+          if [ "$RESULT" = success ]; then exit 0; fi
+          # Skipping is a pass only when classification succeeded and found documentation only.
+          if [ "$RESULT" = skipped ] && [ "$CHANGES" = success ] && [ "$CODE" = false ]; then exit 0; fi
+          exit 1
 
   dist:
     name: Packed packages on Node, Bun, Deno, workerd and Chrome
     needs: changes
-    if: needs.changes.outputs.code == 'true'
+    if: >-
+      !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.code == 'true')
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
