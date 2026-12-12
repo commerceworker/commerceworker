@@ -2,6 +2,15 @@
   "name": "@commerceworker/inventory",
   "version": "0.1.0",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/commerceworker/commerceworker.git",
+    "directory": "packages/inventory"
+  },
+  "homepage": "https://github.com/commerceworker/commerceworker/tree/main/packages/inventory#readme",
+  "bugs": {
+    "url": "https://github.com/commerceworker/commerceworker/issues"
+  },
   "type": "module",
   "sideEffects": false,
   "exports": {

@@ -2,6 +2,15 @@
   "name": "@commerceworker/order",
   "version": "0.1.0",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/commerceworker/commerceworker.git",
+    "directory": "packages/order"
+  },
+  "homepage": "https://github.com/commerceworker/commerceworker/tree/main/packages/order#readme",
+  "bugs": {
+    "url": "https://github.com/commerceworker/commerceworker/issues"
+  },
   "type": "module",
   "sideEffects": false,
   "exports": {

@@ -2,6 +2,15 @@
   "name": "@commerceworker/shipping",
   "version": "0.1.0",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/commerceworker/commerceworker.git",
+    "directory": "packages/shipping"
+  },
+  "homepage": "https://github.com/commerceworker/commerceworker/tree/main/packages/shipping#readme",
+  "bugs": {
+    "url": "https://github.com/commerceworker/commerceworker/issues"
+  },
   "type": "module",
   "sideEffects": false,
   "exports": {
