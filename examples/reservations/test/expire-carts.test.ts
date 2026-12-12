@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { CartService } from '@commerce-primitives/cart';
-import { MemoryCommerceStore } from '@commerce-primitives/events/testing';
-import { type Context, id } from '@commerce-primitives/util';
-import { ManualClock } from '@commerce-primitives/util/testing';
+import { CartService } from '@commerceworker/cart';
+import { MemoryCommerceStore } from '@commerceworker/events/testing';
+import { type Context, id } from '@commerceworker/util';
+import { ManualClock } from '@commerceworker/util/testing';
 import { expireCarts } from '../expire-carts.ts';
 
 test('a worker yields its cursor as more carts become due and drains them on its next run', async () => {

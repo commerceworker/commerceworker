@@ -1,5 +1,5 @@
-import { type Context, context, integer, uniqueIndex } from '@commerce-primitives/util';
-import { type FixtureLimits, FixtureTable } from '@commerce-primitives/util/testing';
+import { type Context, context, integer, uniqueIndex } from '@commerceworker/util';
+import { type FixtureLimits, FixtureTable } from '@commerceworker/util/testing';
 import { type CatalogReader, type Variant, variant } from '../src/index.ts';
 export class MemoryCatalogReader extends FixtureTable<Variant> implements CatalogReader {
   #batch: number;

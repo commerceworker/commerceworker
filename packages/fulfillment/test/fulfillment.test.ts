@@ -5,7 +5,7 @@ import {
   type Fulfillment,
   type FulfillmentLine,
   fulfillmentQuantities,
-} from '@commerce-primitives/fulfillment';
+} from '@commerceworker/fulfillment';
 
 const f: Fulfillment = {
   id: 'shipment',

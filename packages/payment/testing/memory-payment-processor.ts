@@ -1,4 +1,4 @@
-import { commandDigest } from '@commerce-primitives/events';
+import { commandDigest } from '@commerceworker/events';
 import {
   CapacityError,
   type Clock,
@@ -7,7 +7,7 @@ import {
   integer,
   natural,
   requireValid,
-} from '@commerce-primitives/util';
+} from '@commerceworker/util';
 import {
   type AttemptLookup,
   lookupInput,

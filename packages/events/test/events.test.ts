@@ -9,15 +9,15 @@ import {
   runCommand,
   TimedStore,
   writeEntity,
-} from '@commerce-primitives/events';
+} from '@commerceworker/events';
 import {
   MemoryCommerceStore,
   MemoryEventReader,
   testCommerceStore,
   testEventReader,
-} from '@commerce-primitives/events/testing';
-import { type Context, id } from '@commerce-primitives/util';
-import { ManualClock } from '@commerce-primitives/util/testing';
+} from '@commerceworker/events/testing';
+import { type Context, id } from '@commerceworker/util';
+import { ManualClock } from '@commerceworker/util/testing';
 
 const signal = new AbortController().signal;
 const ctx: Context = { tenant: id('one'), correlation: id('corr') };
@@ -159,6 +159,7 @@ test('failed local decisions leave state, receipts, due markers and events intac
   const store = new MemoryCommerceStore(new ManualClock(), { entities: 2 });
   const invalid: Partial<ChangeSet>[] = [
     { digest: 'bad' },
+    { digest: [change.digest] as unknown as string },
     { validFrom: 1 },
     { validUntil: 0 },
     { guards: [] },
@@ -376,4 +377,14 @@ test('commit retains the tenant and correlation captured before reading the cloc
   assert.equal(event?.tenant, ctx.tenant);
   assert.equal(event.correlation, ctx.correlation);
   assert.deepEqual((await store.read(other, null, 1, signal)).items, []);
+});
+
+test('receipt expiry must fit in a safe integer before any state is published', async () => {
+  const clock = new ManualClock(Number.MAX_SAFE_INTEGER - 1);
+  await using store = new MemoryCommerceStore(clock, { replayMs: 2 });
+  await assert.rejects(store.commit(ctx, change, signal), { code: 'invalid' });
+  assert.equal(await store.load(ctx, key, signal), null);
+  assert.equal(await store.receipt(ctx, change.operation, signal), null);
+  assert.deepEqual((await store.read(ctx, null, 1, signal)).items, []);
+  assert.deepEqual((await store.due(ctx, { queue: 'work' }, signal)).items, []);
 });

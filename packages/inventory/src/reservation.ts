@@ -1,4 +1,4 @@
-import { boundedList, fields, identifier, natural, requireValid } from '@commerce-primitives/util';
+import { boundedList, fields, identifier, natural, requireValid } from '@commerceworker/util';
 import type { StockRef } from './stock.ts';
 export type HoldLine =
   | Readonly<{ kind: 'digital'; lineId: string; quantity: number }>

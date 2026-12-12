@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import type { CommerceStore } from '@commerce-primitives/events';
-import { MemoryCommerceStore } from '@commerce-primitives/events/testing';
-import { id } from '@commerce-primitives/util';
-import { ManualClock } from '@commerce-primitives/util/testing';
+import type { CommerceStore } from '@commerceworker/events';
+import { MemoryCommerceStore } from '@commerceworker/events/testing';
+import { id } from '@commerceworker/util';
+import { ManualClock } from '@commerceworker/util/testing';
 import { bookSignedContract, recordDecision } from '../annual-contract.ts';
 
 test('annual booking requires current decisions and survives repeated delivery', async () => {

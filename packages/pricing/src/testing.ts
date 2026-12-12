@@ -1,8 +1,8 @@
 export { MemoryPriceBook, type PriceEntry } from '../testing/memory-price-book.ts';
 
-import { currency, money } from '@commerce-primitives/money';
-import { type Context, id, requireValid } from '@commerce-primitives/util';
-import { expectRefusal } from '@commerce-primitives/util/testing';
+import { currency, money } from '@commerceworker/money';
+import { type Context, id, requireValid } from '@commerceworker/util';
+import { expectRefusal } from '@commerceworker/util/testing';
 import type { PriceEntry } from '../testing/memory-price-book.ts';
 import type { PriceRequest, PricingProvider } from './index.ts';
 export async function testPricingProvider(

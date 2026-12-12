@@ -12,15 +12,15 @@ import {
   TimedStore,
   VersionConflictError,
   writeEntity,
-} from '@commerce-primitives/events';
+} from '@commerceworker/events';
 import {
   type InventoryService,
   type Reservation,
   remainingReservationQuantity,
   verifyPurchaseStock,
-} from '@commerce-primitives/inventory';
-import { type PaymentService, paymentReversed } from '@commerce-primitives/payment';
-import { type Quote, quoteDigest } from '@commerce-primitives/pricing';
+} from '@commerceworker/inventory';
+import { type PaymentService, paymentReversed } from '@commerceworker/payment';
+import { type Quote, quoteDigest } from '@commerceworker/pricing';
 import {
   type Clock,
   type Context,
@@ -31,7 +31,7 @@ import {
   integer,
   natural,
   requireValid,
-} from '@commerce-primitives/util';
+} from '@commerceworker/util';
 import {
   decideOrder,
   type Order,

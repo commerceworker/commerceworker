@@ -1,5 +1,5 @@
-import type { EventReader } from '@commerce-primitives/events';
-import type { Order, OrderService } from '@commerce-primitives/order';
+import type { EventReader } from '@commerceworker/events';
+import type { Order, OrderService } from '@commerceworker/order';
 import {
   type Context,
   checkAbort,
@@ -7,7 +7,7 @@ import {
   identifier,
   integer,
   requireValid,
-} from '@commerce-primitives/util';
+} from '@commerceworker/util';
 
 import { physicalShipmentLines, purchaseShipmentId } from './dispatch-on-account.ts';
 

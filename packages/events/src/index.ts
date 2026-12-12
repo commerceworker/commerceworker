@@ -1,4 +1,4 @@
-import type { Context, Id } from '@commerce-primitives/util';
+import type { Context, Id } from '@commerceworker/util';
 
 export { commandDigest, encodeCanonicalJson } from './json.ts';
 export type Json = null | boolean | string | number | readonly Json[] | JsonObject;

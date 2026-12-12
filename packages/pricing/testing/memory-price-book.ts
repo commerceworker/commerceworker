@@ -1,6 +1,6 @@
-import { type Money, nonnegative } from '@commerce-primitives/money';
-import { boundedList, type Id, id, integer, requireValid } from '@commerce-primitives/util';
-import { type FixtureLimits, FixtureTable } from '@commerce-primitives/util/testing';
+import { type Money, nonnegative } from '@commerceworker/money';
+import { boundedList, type Id, id, integer, requireValid } from '@commerceworker/util';
+import { type FixtureLimits, FixtureTable } from '@commerceworker/util/testing';
 import {
   type PriceBookQuote,
   type PriceRequest,

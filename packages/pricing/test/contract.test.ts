@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { currency, money } from '@commerce-primitives/money';
-import { MemoryPriceBook, testPricingProvider } from '@commerce-primitives/pricing/testing';
-import { id, TracedOperation } from '@commerce-primitives/util';
-import { MemoryTraceSink } from '@commerce-primitives/util/testing';
+import { currency, money } from '@commerceworker/money';
+import { MemoryPriceBook, testPricingProvider } from '@commerceworker/pricing/testing';
+import { id, TracedOperation } from '@commerceworker/util';
+import { MemoryTraceSink } from '@commerceworker/util/testing';
 
 test('memory and traced implementations pass the same contract', async () => {
   for (const wrapped of [false, true])

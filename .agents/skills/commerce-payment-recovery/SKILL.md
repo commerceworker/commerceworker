@@ -1,6 +1,6 @@
 ---
 name: commerce-payment-recovery
-description: Diagnose or change interrupted payment attempts and checkout compensation in commerce-primitives when processor evidence is delayed, missing, or ambiguous.
+description: Diagnose or change interrupted payment attempts and checkout compensation in commerceworker when processor evidence is delayed, missing, or ambiguous.
 ---
 
 # Recover an interrupted payment

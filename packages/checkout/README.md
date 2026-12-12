@@ -1,4 +1,4 @@
-# @commerce-primitives/checkout
+# @commerceworker/checkout
 
 Give `CheckoutService` a quote engine, inventory, payment and order services, a clock, and their shared atomic store. Use a tenant-local checkout ID reserved for this purchase. The checkout uses that ID for its reservation, payment and order. The [runnable purchase](../../examples/checkout/purchase.ts) shows the full sequence.
 

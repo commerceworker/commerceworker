@@ -1,13 +1,13 @@
-import { type CartCommand, prepareCart } from '@commerce-primitives/cart';
+import { type CartCommand, prepareCart } from '@commerceworker/cart';
 import {
   type Command,
   type CommerceStore,
   checkedCommand,
   mergeMutations,
   runCommand,
-} from '@commerce-primitives/events';
-import type { InventoryService } from '@commerce-primitives/inventory';
-import { type Clock, identifier, natural, requireValid } from '@commerce-primitives/util';
+} from '@commerceworker/events';
+import type { InventoryService } from '@commerceworker/inventory';
+import { type Clock, identifier, natural, requireValid } from '@commerceworker/util';
 
 // This fixture uses one physical variant, identified by its variant ID as the SKU.
 export async function placeHold(

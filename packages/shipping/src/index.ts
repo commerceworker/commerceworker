@@ -1,4 +1,4 @@
-import { type Currency, type Money, nonnegative } from '@commerce-primitives/money';
+import { type Currency, type Money, nonnegative } from '@commerceworker/money';
 import {
   type Context,
   type Id,
@@ -6,7 +6,7 @@ import {
   integer,
   requireValid,
   uniqueIndex,
-} from '@commerce-primitives/util';
+} from '@commerceworker/util';
 import { shipmentScope } from './shipment-scope.ts';
 export interface ShippingLine {
   readonly id: string;

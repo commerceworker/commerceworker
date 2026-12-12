@@ -1,12 +1,6 @@
 import type { DatabaseSync } from 'node:sqlite';
-import { commandDigest, IdempotencyConflictError } from '@commerce-primitives/events';
-import {
-  type Context,
-  checkAbort,
-  context,
-  identifier,
-  requireValid,
-} from '@commerce-primitives/util';
+import { commandDigest, IdempotencyConflictError } from '@commerceworker/events';
+import { type Context, checkAbort, context, identifier, requireValid } from '@commerceworker/util';
 import {
   type CreditAuthority,
   type CreditDecision,

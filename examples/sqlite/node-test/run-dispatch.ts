@@ -1,6 +1,6 @@
 import { DatabaseSync } from 'node:sqlite';
-import { MemoryPaymentProcessor } from '@commerce-primitives/payment/testing';
-import { SystemClock } from '@commerce-primitives/util';
+import { MemoryPaymentProcessor } from '@commerceworker/payment/testing';
+import { SystemClock } from '@commerceworker/util';
 import { checkoutServices } from '../../checkout/purchase.ts';
 import { DispatchExport } from '../../post-purchase/dispatch-export.ts';
 import { basketWithClock } from '../../quotes/basket.ts';

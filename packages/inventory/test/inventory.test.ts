@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import type { Command } from '@commerce-primitives/events';
-import { MemoryCommerceStore } from '@commerce-primitives/events/testing';
+import type { Command } from '@commerceworker/events';
+import { MemoryCommerceStore } from '@commerceworker/events/testing';
 import {
   availableStock,
   decideSettlement,
@@ -11,9 +11,9 @@ import {
   InventoryService,
   remainingReservationQuantity,
   verifyPurchaseStock,
-} from '@commerce-primitives/inventory';
-import { type Context, id } from '@commerce-primitives/util';
-import { ManualClock } from '@commerce-primitives/util/testing';
+} from '@commerceworker/inventory';
+import { type Context, id } from '@commerceworker/util';
+import { ManualClock } from '@commerceworker/util/testing';
 
 const ctx: Context = { tenant: id('shop'), correlation: id('trace') };
 const signal = new AbortController().signal;

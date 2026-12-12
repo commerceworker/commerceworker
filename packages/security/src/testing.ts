@@ -1,7 +1,7 @@
 export { MemoryWebhookKeys } from '../testing/memory-webhook-keys.ts';
 
-import { type Context, checkAbort, id, requireValid } from '@commerce-primitives/util';
-import { expectRefusal } from '@commerce-primitives/util/testing';
+import { type Context, checkAbort, id, requireValid } from '@commerceworker/util';
+import { expectRefusal } from '@commerceworker/util/testing';
 import type { VerificationKey, WebhookKeySource } from './envelope.ts';
 export async function testWebhookKeySource(
   create: (rows: readonly VerificationKey[]) => WebhookKeySource,

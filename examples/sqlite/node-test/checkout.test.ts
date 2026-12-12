@@ -6,14 +6,10 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { type TestContext, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { InventoryService } from '@commerce-primitives/inventory';
-import {
-  type AttemptLookup,
-  type PaymentProvider,
-  PaymentService,
-} from '@commerce-primitives/payment';
-import { MemoryPaymentProcessor } from '@commerce-primitives/payment/testing';
-import { type Context, id, SystemClock } from '@commerce-primitives/util';
+import { InventoryService } from '@commerceworker/inventory';
+import { type AttemptLookup, type PaymentProvider, PaymentService } from '@commerceworker/payment';
+import { MemoryPaymentProcessor } from '@commerceworker/payment/testing';
+import { type Context, id, SystemClock } from '@commerceworker/util';
 import { checkoutServices } from '../../checkout/purchase.ts';
 import { basketWithClock } from '../../quotes/basket.ts';
 import { checkoutStep } from '../checkout.ts';

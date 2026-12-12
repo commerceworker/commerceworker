@@ -1,12 +1,12 @@
 diff --git a/.agents/skills/commerce-packed-exports/SKILL.md b/.agents/skills/commerce-packed-exports/SKILL.md
 new file mode 100644
-index 0000000..e5ba20f
+index 0000000..02a4bc7
 --- /dev/null
 +++ b/.agents/skills/commerce-packed-exports/SKILL.md
 @@ -0,0 +1,24 @@
 +---
 +name: commerce-packed-exports
-+description: Change or troubleshoot a commerce-primitives public entry point when workspace resolution, packed declarations, or consumer runtime behavior is involved.
++description: Change or troubleshoot a commerceworker public entry point when workspace resolution, packed declarations, or consumer runtime behavior is involved.
 +---
 +
 +# Verify a packed export
@@ -30,13 +30,13 @@ index 0000000..e5ba20f
 +**Gotchas.** The packed import probe only enumerates published subpaths. A workspace-only subpath can disappear from the probe; the parity check in step 2 catches that mismatch. For a resolution error inspect the installed manifest and declarations under `.dist-smoke/node_modules`. Make the correction in the package source, manifest or smoke fixture. Running the build cleans `.dist-smoke`, so regenerate it with `pnpm test:dist` before retrying the Docker matrix.
 diff --git a/.agents/skills/commerce-payment-recovery/SKILL.md b/.agents/skills/commerce-payment-recovery/SKILL.md
 new file mode 100644
-index 0000000..8d20d41
+index 0000000..be15a26
 --- /dev/null
 +++ b/.agents/skills/commerce-payment-recovery/SKILL.md
 @@ -0,0 +1,25 @@
 +---
 +name: commerce-payment-recovery
-+description: Diagnose or change interrupted payment attempts and checkout compensation in commerce-primitives when processor evidence is delayed, missing, or ambiguous.
++description: Diagnose or change interrupted payment attempts and checkout compensation in commerceworker when processor evidence is delayed, missing, or ambiguous.
 +---
 +
 +# Recover an interrupted payment
@@ -61,13 +61,13 @@ index 0000000..8d20d41
 +**Gotchas.** For a pending checkout authorization, definitive absence after the deadline can settle the attempt only if lookup started at or after the deadline and finished before its recorded cutoff. Absence after retention is inconclusive. An outstanding challenge needs a definitive outcome. Resetting the simulated processor during a lost-response test destroys the evidence needed to distinguish these cases.
 diff --git a/.agents/skills/commerce-store-conformance/SKILL.md b/.agents/skills/commerce-store-conformance/SKILL.md
 new file mode 100644
-index 0000000..1e3b1e8
+index 0000000..d806f72
 --- /dev/null
 +++ b/.agents/skills/commerce-store-conformance/SKILL.md
 @@ -0,0 +1,25 @@
 +---
 +name: commerce-store-conformance
-+description: Implement or verify a commerce-primitives CommerceStore or EventReader adapter when atomic commits, receipt replay, concurrency, or event pagination changes.
++description: Implement or verify a commerceworker CommerceStore or EventReader adapter when atomic commits, receipt replay, concurrency, or event pagination changes.
 +---
 +
 +# Verify a store implementation
@@ -77,7 +77,7 @@ index 0000000..1e3b1e8
 +**Prerequisites.** Run from the repository root with Node 24+ and workspace dependencies installed using `pnpm install --frozen-lockfile`. The SQLite tests use Node's built-in SQLite and create temporary files. They need a writable temporary directory.
 +
 +1. Trace the port in `packages/events/src/index.ts` and read its executable contract in `packages/events/src/testing.ts`. Follow `packages/events/test/events.test.ts` for an in-memory or decorated implementation. For persistence, follow the fixture in `examples/sqlite/node-test/store.test.ts`: two independently opened connections share one temporary database.
-+2. Exercise `testCommerceStore` through `@commerce-primitives/events/testing` with two clients and a reader observing the same data. Confirm that receipt lookup precedes version and expiry checks. Replaying the original key and digest returns the original receipt. Reusing the key with a changed digest produces an idempotency conflict.
++2. Exercise `testCommerceStore` through `@commerceworker/events/testing` with two clients and a reader observing the same data. Confirm that receipt lookup precedes version and expiry checks. Replaying the original key and digest returns the original receipt. Reusing the key with a changed digest produces an idempotency conflict.
 +3. For changes to commit behavior, test a stale dependency or a late failure. Compare records, receipts, events and due entries before and after. For durability, close and reopen after a successful commit whose caller missed the reply, then replay the exact command.
 +4. Exercise `testEventReader` for reader implementations. Seed at least two events under the test tenant, or reuse the fixture populated by the store contract as the SQLite test does. Test paging and polling across the last page when changing cursors.
 +5. Run the reference suites and the test for the implementation under change.

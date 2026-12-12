@@ -1,4 +1,4 @@
-import { type CartLimits, decodeCart, prepareCart } from '@commerce-primitives/cart';
+import { type CartLimits, decodeCart, prepareCart } from '@commerceworker/cart';
 import {
   type Command,
   type CommerceStore,
@@ -14,15 +14,15 @@ import {
   TimedStore,
   VersionConflictError,
   writeEntity,
-} from '@commerce-primitives/events';
-import { type InventoryService, verifyReservationHold } from '@commerce-primitives/inventory';
-import { archiveQuote, type OrderService } from '@commerce-primitives/order';
+} from '@commerceworker/events';
+import { type InventoryService, verifyReservationHold } from '@commerceworker/inventory';
+import { archiveQuote, type OrderService } from '@commerceworker/order';
 import {
   type PaymentService,
   paymentAttemptId,
   paymentReversed,
   verifyPreparedAuthorization,
-} from '@commerce-primitives/payment';
+} from '@commerceworker/payment';
 import {
   normalizeQuoteRequest,
   type Quote,
@@ -30,7 +30,7 @@ import {
   type QuoteRequest,
   quoteDigest,
   quoteRequestDigest,
-} from '@commerce-primitives/pricing';
+} from '@commerceworker/pricing';
 import {
   boundedList,
   type Clock,
@@ -44,7 +44,7 @@ import {
   integer,
   natural,
   requireValid,
-} from '@commerce-primitives/util';
+} from '@commerceworker/util';
 import {
   acceptInput,
   type Checkout,

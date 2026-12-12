@@ -1,12 +1,12 @@
-# Commerce primitive packages
+# Commerceworker packages
 
-The workspace implements all fifteen packages under the provisional scope `@commerce-primitives`. This plan records design targets and illustrative signatures. For the implemented public interfaces, follow the [package index](../README.md#commerce-primitives).
+The workspace implements all fifteen packages under the scope `@commerceworker`. This plan records design targets and illustrative signatures. For the implemented public interfaces, follow the [package index](../README.md#commerceworker).
 
 A consumer can install money arithmetic alone, assemble a quote without persistence, or complete a checkout with a durable store and its own providers. The principal integration decision is the commit boundary. State, command receipts and domain events for a local business decision must succeed together. A payment processor sits outside that boundary, so a durable payment attempt must exist before contacting it.
 
 ## 1. Package map
 
-Read each name as `@<scope>/<name>`. The direct-dependency column is the adjacency list of the complete graph, including type imports. Rows are in topological order. Every edge points to an earlier row, so the graph is acyclic. Apps can replace a provider without changing this graph.
+Read each name as `@commerceworker/<name>`. The direct-dependency column is the adjacency list of the complete graph, including type imports. Rows are in topological order. Every edge points to an earlier row, so the graph is acyclic. Apps can replace a provider without changing this graph.
 
 Every package exports `.`. A plus in the test column adds `/testing` for portable conformance cases, memory adapters and fixtures. Production consumers can explicitly import memory adapters from that entry. Budgets are proposed hard ceilings in KiB for the **whole bundled, minified, gzipped entry**, including reachable workspace imports. Both entries have independent budgets. These are targets to measure during implementation.
 
@@ -429,10 +429,10 @@ Each phase must pass the applicable static, source-runtime, packed-runtime, size
 
 **Decisions requested together**
 
-1. Which package scope and registry should the manifests target? Proposed license is MIT, following tokenfold. Scope is intentionally a placeholder until confirmed.
+1. Which registry should the `@commerceworker` packages target? Proposed license is MIT, following tokenfold.
 2. Approve the shared tenant-local atomic store contract? This requires the app's chosen backend to atomically commit stock, cart, order, receipts and events for placement. For decisions owned outside that transaction, use the recovery guarantees in [Who owns each decision](#who-owns-each-decision).
 3. Approve the v1 business scope? Proposed scope is single-currency quotes, configured inclusive/exclusive taxes and component rounding, deterministic fixed/percentage promotions without global redemption quotas, one full capture, partial refunds, multiple shipments and full pre-dispatch cancellation. Defer FX, split tender, partial capture, returns logistics, label purchase and production provider adapters.
 4. Approve the proposed limits, entry budgets and retention assumptions? A merchant chooses tax policy and supplies rates, account configuration, address resolution and durable retention. The memory implementations are bounded references. Production adapters must preserve audit and durable financial uniqueness.
 5. **Dependency requests: none.** No external runtime or peer dependency is proposed, including jose, the MCP SDK or quickjs-wasi. The five dev tools listed above are the complete proposed external toolset. Property tests use deterministic TypeScript generators and Node's built-in assertions. No property library, ORM, vendor SDK or release-management tool needs approval.
 
-The package names, manifests and examples in this workspace use the provisional scope. The decisions above remain recorded for owner review.
+The package names, manifests and examples in this workspace use `@commerceworker`. The decisions above remain recorded for owner review.

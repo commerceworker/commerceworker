@@ -1,16 +1,16 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { CartService } from '@commerce-primitives/cart';
+import { CartService } from '@commerceworker/cart';
 import {
   type ChangeSet,
   type Command,
   type CommerceStore,
   commandDigest,
-} from '@commerce-primitives/events';
-import { MemoryCommerceStore } from '@commerce-primitives/events/testing';
-import { InventoryService } from '@commerce-primitives/inventory';
-import { type Context, id } from '@commerce-primitives/util';
-import { ManualClock } from '@commerce-primitives/util/testing';
+} from '@commerceworker/events';
+import { MemoryCommerceStore } from '@commerceworker/events/testing';
+import { InventoryService } from '@commerceworker/inventory';
+import { type Context, id } from '@commerceworker/util';
+import { ManualClock } from '@commerceworker/util/testing';
 import { placeHold } from '../place-hold.ts';
 
 const ctx: Context = { tenant: id('shop'), correlation: id('trace') },

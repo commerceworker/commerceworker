@@ -1,7 +1,7 @@
 export { MemoryPaymentProcessor } from '../testing/memory-payment-processor.ts';
 
-import { checkAbort, requireValid } from '@commerce-primitives/util';
-import { expectRefusal } from '@commerce-primitives/util/testing';
+import { checkAbort, requireValid } from '@commerceworker/util';
+import { expectRefusal } from '@commerceworker/util/testing';
 import { lookupInput, outcome, type PaymentProvider, type ProcessorCommand } from './provider.ts';
 export async function testPaymentProvider(
   create: () => PaymentProvider,

@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
-import { type Context, id } from '@commerce-primitives/util';
+import { type Context, id } from '@commerceworker/util';
 import {
   type CreditAuthority,
   type CreditRequest,

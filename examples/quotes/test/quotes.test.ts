@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { currency, money } from '@commerce-primitives/money';
-import { QuoteEngine } from '@commerce-primitives/pricing';
-import { id } from '@commerce-primitives/util';
+import { currency, money } from '@commerceworker/money';
+import { QuoteEngine } from '@commerceworker/pricing';
+import { id } from '@commerceworker/util';
 import { basket } from '../basket.ts';
 
 const signal = new AbortController().signal;

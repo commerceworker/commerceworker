@@ -1,6 +1,6 @@
-import { nonnegative } from '@commerce-primitives/money';
-import { boundedList, checkAbort, id, integer, requireValid } from '@commerce-primitives/util';
-import { type FixtureLimits, FixtureTable } from '@commerce-primitives/util/testing';
+import { nonnegative } from '@commerceworker/money';
+import { boundedList, checkAbort, id, integer, requireValid } from '@commerceworker/util';
+import { type FixtureLimits, FixtureTable } from '@commerceworker/util/testing';
 import type { ShippingOffer, ShippingProvider, ShippingRequest } from '../src/index.ts';
 import { shipmentScope } from '../src/shipment-scope.ts';
 export class MemoryShippingTable extends FixtureTable<ShippingOffer> implements ShippingProvider {

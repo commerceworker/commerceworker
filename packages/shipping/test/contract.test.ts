@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { currency, money } from '@commerce-primitives/money';
-import { selectOffer } from '@commerce-primitives/shipping';
-import { MemoryShippingTable, testShippingProvider } from '@commerce-primitives/shipping/testing';
-import { id, TracedOperation } from '@commerce-primitives/util';
-import { MemoryTraceSink } from '@commerce-primitives/util/testing';
+import { currency, money } from '@commerceworker/money';
+import { selectOffer } from '@commerceworker/shipping';
+import { MemoryShippingTable, testShippingProvider } from '@commerceworker/shipping/testing';
+import { id, TracedOperation } from '@commerceworker/util';
+import { MemoryTraceSink } from '@commerceworker/util/testing';
 
 test('memory and traced implementations pass the same contract', async () => {
   for (const wrapped of [false, true])

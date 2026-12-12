@@ -1,13 +1,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import {
-  signatureFields,
-  type VerificationKey,
-  WebhookVerifier,
-} from '@commerce-primitives/security';
-import { MemoryWebhookKeys, testWebhookKeySource } from '@commerce-primitives/security/testing';
-import { id } from '@commerce-primitives/util';
-import { ManualClock } from '@commerce-primitives/util/testing';
+import { signatureFields, type VerificationKey, WebhookVerifier } from '@commerceworker/security';
+import { MemoryWebhookKeys, testWebhookKeySource } from '@commerceworker/security/testing';
+import { id } from '@commerceworker/util';
+import { ManualClock } from '@commerceworker/util/testing';
 
 const signal = new AbortController().signal,
   ctx = { tenant: id<'tenant'>('shop'), correlation: id<'correlation'>('test') };

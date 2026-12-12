@@ -1,4 +1,4 @@
-# @commerce-primitives/security
+# @commerceworker/security
 
 Use `WebhookVerifier.verify(ctx, endpoint, rawBody, signatureFields(header), signal)` for senders implementing the v1 envelope. Resolve tenant, endpoint and account from trusted application configuration. Bound the incoming stream before buffering it. Verify the exact transmitted bytes before parsing JSON.
 

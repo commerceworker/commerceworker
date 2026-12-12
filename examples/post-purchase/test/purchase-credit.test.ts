@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { commandDigest } from '@commerce-primitives/events';
-import { MemoryCommerceStore } from '@commerce-primitives/events/testing';
-import { type Context, id } from '@commerce-primitives/util';
-import { ManualClock } from '@commerce-primitives/util/testing';
+import { commandDigest } from '@commerceworker/events';
+import { MemoryCommerceStore } from '@commerceworker/events/testing';
+import { type Context, id } from '@commerceworker/util';
+import { ManualClock } from '@commerceworker/util/testing';
 import {
   type CreditAuthority,
   type CreditDecision,

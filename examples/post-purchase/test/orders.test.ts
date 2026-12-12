@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { money } from '@commerce-primitives/money';
-import { archiveQuote, OrderService, pendingDeliveryQuantities } from '@commerce-primitives/order';
-import { QuoteEngine, totalQuote } from '@commerce-primitives/pricing';
-import { id } from '@commerce-primitives/util';
+import { money } from '@commerceworker/money';
+import { archiveQuote, OrderService, pendingDeliveryQuantities } from '@commerceworker/order';
+import { QuoteEngine, totalQuote } from '@commerceworker/pricing';
+import { id } from '@commerceworker/util';
 import { basket } from '../../quotes/basket.ts';
 import { DispatchExport, type DispatchNotice, type ShipmentReceiver } from '../dispatch-export.ts';
 import { placedOrder, shipOrder } from '../ship-order.ts';

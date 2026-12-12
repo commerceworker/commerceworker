@@ -1,9 +1,4 @@
-import {
-  checkedVersion,
-  type Prepared,
-  type Snapshot,
-  writeEntity,
-} from '@commerce-primitives/events';
+import { checkedVersion, type Prepared, type Snapshot, writeEntity } from '@commerceworker/events';
 import {
   boundedList,
   type Context,
@@ -11,7 +6,7 @@ import {
   identifier,
   natural,
   requireValid,
-} from '@commerce-primitives/util';
+} from '@commerceworker/util';
 import { InvalidCartTransitionError } from './invalid-cart-transition-error.ts';
 export type CartLine = Readonly<{ id: string; variantId: string; quantity: number }>;
 export type Cart = Readonly<{

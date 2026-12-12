@@ -1,11 +1,11 @@
-# @commerce-primitives/pricing
+# @commerceworker/pricing
 
 Add the workspace dependency with `workspace:*`. QuoteEngine takes a CatalogReader, PricingProvider, ShippingProvider, TaxProvider and Clock. The request specifies one currency, a cart version, a price list, rules and their revision, a destination zone and a tax policy. Set service to null for a digital-only basket. Reserve the line ID `freight` for shipping tax.
 
 Run the following example from examples/quotes in the workspace. The fixture supplies all four providers.
 
 ```ts
-import { QuoteEngine } from '@commerce-primitives/pricing'
+import { QuoteEngine } from '@commerceworker/pricing'
 import { basket } from './basket.ts'
 
 const { options, request } = basket()

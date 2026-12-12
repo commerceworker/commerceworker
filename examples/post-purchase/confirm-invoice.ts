@@ -8,8 +8,8 @@ import {
   mergeMutations,
   runCommand,
   writeEntity,
-} from '@commerce-primitives/events';
-import { decodeMoney, encodeMoney, type WireMoney } from '@commerce-primitives/money';
+} from '@commerceworker/events';
+import { decodeMoney, encodeMoney, type WireMoney } from '@commerceworker/money';
 import {
   boundedList,
   type Context,
@@ -19,7 +19,7 @@ import {
   identifier,
   natural,
   requireValid,
-} from '@commerce-primitives/util';
+} from '@commerceworker/util';
 import { purchaseShipmentId, verifiedShipmentLines } from './dispatch-on-account.ts';
 
 type InvoiceConfirmation = Readonly<{

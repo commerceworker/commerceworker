@@ -1,13 +1,13 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { CartService } from '@commerce-primitives/cart';
-import type { CheckoutCommand } from '@commerce-primitives/checkout';
-import type { ChangeSet, CommerceStore, JsonObject } from '@commerce-primitives/events';
-import { MemoryCommerceStore } from '@commerce-primitives/events/testing';
-import type { AttemptLookup, PaymentProvider } from '@commerce-primitives/payment';
-import { MemoryPaymentProcessor } from '@commerce-primitives/payment/testing';
-import { type QuoteRequest, quoteDigest } from '@commerce-primitives/pricing';
-import { id } from '@commerce-primitives/util';
+import { CartService } from '@commerceworker/cart';
+import type { CheckoutCommand } from '@commerceworker/checkout';
+import type { ChangeSet, CommerceStore, JsonObject } from '@commerceworker/events';
+import { MemoryCommerceStore } from '@commerceworker/events/testing';
+import type { AttemptLookup, PaymentProvider } from '@commerceworker/payment';
+import { MemoryPaymentProcessor } from '@commerceworker/payment/testing';
+import { type QuoteRequest, quoteDigest } from '@commerceworker/pricing';
+import { id } from '@commerceworker/util';
 import { basket } from '../../quotes/basket.ts';
 import { acceptPurchase, checkoutServices, purchase } from '../purchase.ts';
 

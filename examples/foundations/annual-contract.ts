@@ -5,9 +5,9 @@ import {
   checkedVersion,
   runCommand,
   writeEntity,
-} from '@commerce-primitives/events';
-import { currency, parseMoney } from '@commerce-primitives/money';
-import { type Context, context, id, requireValid } from '@commerce-primitives/util';
+} from '@commerceworker/events';
+import { currency, parseMoney } from '@commerceworker/money';
+import { type Context, context, id, requireValid } from '@commerceworker/util';
 
 const roles = ['ciso', 'compliance', 'procurement'] as const;
 type Role = (typeof roles)[number];

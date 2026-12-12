@@ -15,7 +15,7 @@ import {
   type Page,
   type Snapshot,
   VersionConflictError,
-} from '@commerce-primitives/events';
+} from '@commerceworker/events';
 import {
   boundedList,
   CapacityError,
@@ -28,7 +28,7 @@ import {
   integer,
   natural,
   requireValid,
-} from '@commerce-primitives/util';
+} from '@commerceworker/util';
 import { schema } from './schema.ts';
 
 const defaults = {

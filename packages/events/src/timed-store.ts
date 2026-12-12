@@ -5,7 +5,7 @@ import {
   checkAbort,
   safeDiagnostic,
   TimedOperation,
-} from '@commerce-primitives/util';
+} from '@commerceworker/util';
 import { IdempotencyConflictError } from './idempotency-conflict-error.ts';
 import type {
   ChangeSet,

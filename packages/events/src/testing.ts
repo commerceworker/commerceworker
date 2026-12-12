@@ -1,7 +1,7 @@
 export * from '../testing/memory-commerce-store.ts';
 export * from '../testing/memory-event-reader.ts';
 
-import { CommerceError, type Context, id } from '@commerce-primitives/util';
+import { CommerceError, type Context, id } from '@commerceworker/util';
 import { type ChangeSet, type CommerceStore, commandDigest, type EventReader } from './index.ts';
 
 export interface StoreFixture {

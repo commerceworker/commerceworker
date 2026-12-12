@@ -12,7 +12,7 @@ import {
   TimedStore,
   VersionConflictError,
   writeEntity,
-} from '@commerce-primitives/events';
+} from '@commerceworker/events';
 import {
   CapacityError,
   type Clock,
@@ -25,7 +25,7 @@ import {
   integer,
   natural,
   requireValid,
-} from '@commerce-primitives/util';
+} from '@commerceworker/util';
 import { InsufficientStockError } from './insufficient-stock-error.ts';
 import { InventoryBusyError } from './inventory-busy-error.ts';
 import {

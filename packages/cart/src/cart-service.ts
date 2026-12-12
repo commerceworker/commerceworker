@@ -7,7 +7,7 @@ import {
   runCommand,
   TimedStore,
   VersionConflictError,
-} from '@commerce-primitives/events';
+} from '@commerceworker/events';
 import {
   boundedList,
   type Clock,
@@ -18,7 +18,7 @@ import {
   integer,
   requireValid,
   SystemClock,
-} from '@commerce-primitives/util';
+} from '@commerceworker/util';
 import {
   type Cart,
   type CartCommand,

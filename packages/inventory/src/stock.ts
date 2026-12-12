@@ -5,7 +5,7 @@ import {
   type Prepared,
   type Snapshot,
   writeEntity,
-} from '@commerce-primitives/events';
+} from '@commerceworker/events';
 import {
   boundedList,
   type Context,
@@ -13,7 +13,7 @@ import {
   identifier,
   natural,
   requireValid,
-} from '@commerce-primitives/util';
+} from '@commerceworker/util';
 export type StockRef = Readonly<{ sku: string; location: string }>;
 export type HeldStock = Readonly<{
   reservationId: string;

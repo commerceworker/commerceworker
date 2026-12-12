@@ -1,9 +1,9 @@
 import { getHeapStatistics } from 'node:v8';
-import { type PriceRequest, QuoteEngine } from '@commerce-primitives/pricing';
-import type { PromotionRule } from '@commerce-primitives/promotion';
-import type { ShippingRequest } from '@commerce-primitives/shipping';
-import type { TaxRequest } from '@commerce-primitives/tax';
-import type { Context } from '@commerce-primitives/util';
+import { type PriceRequest, QuoteEngine } from '@commerceworker/pricing';
+import type { PromotionRule } from '@commerceworker/promotion';
+import type { ShippingRequest } from '@commerceworker/shipping';
+import type { TaxRequest } from '@commerceworker/tax';
+import type { Context } from '@commerceworker/util';
 import { basket } from './basket.ts';
 
 const signal = new AbortController().signal;

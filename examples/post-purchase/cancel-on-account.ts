@@ -4,8 +4,8 @@ import {
   mergeMutations,
   runCommand,
   writeEntity,
-} from '@commerce-primitives/events';
-import type { InventoryService } from '@commerce-primitives/inventory';
+} from '@commerceworker/events';
+import type { InventoryService } from '@commerceworker/inventory';
 import {
   type Context,
   checkAbort,
@@ -13,7 +13,7 @@ import {
   id,
   identifier,
   requireValid,
-} from '@commerce-primitives/util';
+} from '@commerceworker/util';
 import type { CreditAuthority } from './purchase-credit.ts';
 import { verifyPurchaseStock } from './purchase-stock.ts';
 

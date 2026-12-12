@@ -1,5 +1,5 @@
-import { encodeMoney, type Money, minorDigits } from '@commerce-primitives/money';
-import { type Quote, totalQuote } from '@commerce-primitives/pricing';
+import { encodeMoney, type Money, minorDigits } from '@commerceworker/money';
+import { type Quote, totalQuote } from '@commerceworker/pricing';
 import {
   boundedList,
   fields,
@@ -7,7 +7,7 @@ import {
   natural,
   requireValid,
   uniqueIndex,
-} from '@commerce-primitives/util';
+} from '@commerceworker/util';
 
 function hash(s: string): string {
   requireValid(typeof s === 'string' && /^[a-f0-9]{64}$/.test(s));

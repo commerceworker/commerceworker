@@ -1,18 +1,14 @@
-import { type CatalogReader, resolveVariants } from '@commerce-primitives/catalog';
+import { type CatalogReader, resolveVariants } from '@commerceworker/catalog';
 import {
   currencyRevision,
   type Money,
   minorDigits,
   money,
   nonnegative,
-} from '@commerce-primitives/money';
-import { applyPromotions } from '@commerce-primitives/promotion';
-import {
-  type ShippingOffer,
-  type ShippingProvider,
-  selectOffer,
-} from '@commerce-primitives/shipping';
-import { apportionTax, type TaxLine, type TaxProvider } from '@commerce-primitives/tax';
+} from '@commerceworker/money';
+import { applyPromotions } from '@commerceworker/promotion';
+import { type ShippingOffer, type ShippingProvider, selectOffer } from '@commerceworker/shipping';
+import { apportionTax, type TaxLine, type TaxProvider } from '@commerceworker/tax';
 import {
   boundedList,
   type Clock,
@@ -24,7 +20,7 @@ import {
   safeDiagnostic,
   TimedOperation,
   uniqueIndex,
-} from '@commerce-primitives/util';
+} from '@commerceworker/util';
 import {
   type PricingProvider,
   type Quote,

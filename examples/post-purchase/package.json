@@ -1,14 +1,14 @@
 {
-  "name": "@commerce-examples/post-purchase",
+  "name": "@commerceworker/example-post-purchase",
   "private": true,
   "type": "module",
   "dependencies": {
-    "@commerce-primitives/util": "workspace:*",
-    "@commerce-primitives/events": "workspace:*",
-    "@commerce-primitives/order": "workspace:*",
-    "@commerce-primitives/payment": "workspace:*",
-    "@commerce-primitives/pricing": "workspace:*",
-    "@commerce-primitives/inventory": "workspace:*",
-    "@commerce-primitives/money": "workspace:*"
+    "@commerceworker/util": "workspace:*",
+    "@commerceworker/events": "workspace:*",
+    "@commerceworker/order": "workspace:*",
+    "@commerceworker/payment": "workspace:*",
+    "@commerceworker/pricing": "workspace:*",
+    "@commerceworker/inventory": "workspace:*",
+    "@commerceworker/money": "workspace:*"
   }
 }

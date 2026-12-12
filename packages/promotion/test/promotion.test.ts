@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { currency, money } from '@commerce-primitives/money';
-import { applyPromotions, type PromotionRule } from '@commerce-primitives/promotion';
+import { currency, money } from '@commerceworker/money';
+import { applyPromotions, type PromotionRule } from '@commerceworker/promotion';
 
 const c = currency('USD');
 test('eligibility, rule order, exclusivity and remaining-basis caps', () => {

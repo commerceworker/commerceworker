@@ -1,11 +1,11 @@
-import { MemoryCatalogReader } from '@commerce-primitives/catalog/testing';
-import { currency, money } from '@commerce-primitives/money';
-import type { QuoteRequest } from '@commerce-primitives/pricing';
-import { MemoryPriceBook } from '@commerce-primitives/pricing/testing';
-import { MemoryShippingTable } from '@commerce-primitives/shipping/testing';
-import { MemoryRateTable } from '@commerce-primitives/tax/testing';
-import { type Clock, type Context, id } from '@commerce-primitives/util';
-import { ManualClock } from '@commerce-primitives/util/testing';
+import { MemoryCatalogReader } from '@commerceworker/catalog/testing';
+import { currency, money } from '@commerceworker/money';
+import type { QuoteRequest } from '@commerceworker/pricing';
+import { MemoryPriceBook } from '@commerceworker/pricing/testing';
+import { MemoryShippingTable } from '@commerceworker/shipping/testing';
+import { MemoryRateTable } from '@commerceworker/tax/testing';
+import { type Clock, type Context, id } from '@commerceworker/util';
+import { ManualClock } from '@commerceworker/util/testing';
 
 export function basket(count = 3) {
   return basketWithClock(count, new ManualClock(50));

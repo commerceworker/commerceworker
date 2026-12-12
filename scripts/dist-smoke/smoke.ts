@@ -1,27 +1,21 @@
-import { CartService } from '@commerce-primitives/cart';
+import { CartService } from '@commerceworker/cart';
 import {
   MemoryCommerceStore,
   MemoryEventReader,
   testCommerceStore,
-} from '@commerce-primitives/events/testing';
-import { fulfillmentQuantities } from '@commerce-primitives/fulfillment';
+} from '@commerceworker/events/testing';
+import { fulfillmentQuantities } from '@commerceworker/fulfillment';
 import {
   availableStock,
   InventoryService,
   remainingReservationQuantity,
   verifyPurchaseStock,
-} from '@commerce-primitives/inventory';
-import {
-  allocate,
-  currency,
-  decodeMoney,
-  encodeMoney,
-  parseMoney,
-} from '@commerce-primitives/money';
-import { MemoryPaymentProcessor, testPaymentProvider } from '@commerce-primitives/payment/testing';
-import { QuoteEngine, quoteRequestDigest } from '@commerce-primitives/pricing';
-import { type Context, id } from '@commerce-primitives/util';
-import { ManualClock } from '@commerce-primitives/util/testing';
+} from '@commerceworker/inventory';
+import { allocate, currency, decodeMoney, encodeMoney, parseMoney } from '@commerceworker/money';
+import { MemoryPaymentProcessor, testPaymentProvider } from '@commerceworker/payment/testing';
+import { QuoteEngine, quoteRequestDigest } from '@commerceworker/pricing';
+import { type Context, id } from '@commerceworker/util';
+import { ManualClock } from '@commerceworker/util/testing';
 import { basket } from './basket.ts';
 import { ENTRY_POINTS } from './entries.ts';
 import { placeHold } from './place-hold.ts';

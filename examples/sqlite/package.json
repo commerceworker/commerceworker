@@ -1,12 +1,12 @@
 {
-  "name": "@commerce-examples/sqlite",
+  "name": "@commerceworker/example-sqlite",
   "private": true,
   "type": "module",
   "dependencies": {
-    "@commerce-primitives/cart": "workspace:*",
-    "@commerce-primitives/inventory": "workspace:*",
-    "@commerce-primitives/events": "workspace:*",
-    "@commerce-primitives/payment": "workspace:*",
-    "@commerce-primitives/util": "workspace:*"
+    "@commerceworker/cart": "workspace:*",
+    "@commerceworker/inventory": "workspace:*",
+    "@commerceworker/events": "workspace:*",
+    "@commerceworker/payment": "workspace:*",
+    "@commerceworker/util": "workspace:*"
   }
 }

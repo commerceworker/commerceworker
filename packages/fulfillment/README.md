@@ -1,4 +1,4 @@
-# @commerce-primitives/fulfillment
+# @commerceworker/fulfillment
 
 Use `decideFulfillment` to apply a validated transition to a shipment or digital grant. A pending fulfillment can be allocated or cancelled. An allocated fulfillment can be dispatched or cancelled. A dispatched fulfillment can be marked delivered.
 

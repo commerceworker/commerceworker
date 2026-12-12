@@ -1,5 +1,5 @@
-import { type Currency, currency, nonnegative } from '@commerce-primitives/money';
-import { context, id, integer, uniqueIndex } from '@commerce-primitives/util';
+import { type Currency, currency, nonnegative } from '@commerceworker/money';
+import { context, id, integer, uniqueIndex } from '@commerceworker/util';
 import type { ShippingRequest } from './index.ts';
 
 export function shipmentScope(

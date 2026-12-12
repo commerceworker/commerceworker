@@ -1,4 +1,4 @@
-import { CapacityError, CommerceError, checkAbort, integer } from '@commerce-primitives/util';
+import { CapacityError, CommerceError, checkAbort, integer } from '@commerceworker/util';
 import type { Json } from './index.ts';
 
 export function canonical(

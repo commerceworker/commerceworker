@@ -1,7 +1,7 @@
 import { test } from 'node:test';
-import { MemoryRateTable, testTaxProvider } from '@commerce-primitives/tax/testing';
-import { TracedOperation } from '@commerce-primitives/util';
-import { MemoryTraceSink } from '@commerce-primitives/util/testing';
+import { MemoryRateTable, testTaxProvider } from '@commerceworker/tax/testing';
+import { TracedOperation } from '@commerceworker/util';
+import { MemoryTraceSink } from '@commerceworker/util/testing';
 
 test('memory and traced implementations pass the same contract', async () => {
   for (const wrapped of [false, true])
@@ -18,9 +18,9 @@ test('memory and traced implementations pass the same contract', async () => {
 });
 
 import assert from 'node:assert/strict';
-import { currency, money } from '@commerce-primitives/money';
-import { apportionTax, type TaxRequest } from '@commerce-primitives/tax';
-import { id } from '@commerce-primitives/util';
+import { currency, money } from '@commerceworker/money';
+import { apportionTax, type TaxRequest } from '@commerceworker/tax';
+import { id } from '@commerceworker/util';
 
 test('rounding each half-cent line and rounding the invoice produce distinct totals', async () => {
   const code = currency('USD');

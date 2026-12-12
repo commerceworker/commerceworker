@@ -8,7 +8,7 @@ import {
   safeDiagnostic,
   TimedOperation,
   TracedOperation,
-} from '@commerce-primitives/util';
+} from '@commerceworker/util';
 import {
   ManualClock,
   MemoryTraceSink,
@@ -16,7 +16,7 @@ import {
   testClock,
   testOperation,
   testTraceSink,
-} from '@commerce-primitives/util/testing';
+} from '@commerceworker/util/testing';
 
 const signal = new AbortController().signal;
 const echo = {

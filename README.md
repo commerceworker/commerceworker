@@ -1,6 +1,6 @@
-# Commerce primitives
+# Commerceworker
 
-The workspace provides fifteen portable TypeScript packages for exact arithmetic, atomic state changes, quotes, carts, stock reservations, payments, signed deliveries, orders, fulfillment and checkout. The workspace uses the provisional scope `@commerce-primitives`.
+The workspace provides fifteen portable TypeScript packages for exact arithmetic, atomic state changes, quotes, carts, stock reservations, payments, signed deliveries, orders, fulfillment and checkout. Install packages under `@commerceworker`, for example `@commerceworker/catalog`. To migrate an existing app, update its dependency names and import paths, including `/testing` imports.
 
 | Package | Entry points | Use |
 |---|---|---|

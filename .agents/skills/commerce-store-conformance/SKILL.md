@@ -1,6 +1,6 @@
 ---
 name: commerce-store-conformance
-description: Implement or verify a commerce-primitives CommerceStore or EventReader adapter when atomic commits, receipt replay, concurrency, or event pagination changes.
+description: Implement or verify a commerceworker CommerceStore or EventReader adapter when atomic commits, receipt replay, concurrency, or event pagination changes.
 ---
 
 # Verify a store implementation
@@ -10,7 +10,7 @@ description: Implement or verify a commerce-primitives CommerceStore or EventRea
 **Prerequisites.** Run from the repository root with Node 24+ and workspace dependencies installed using `pnpm install --frozen-lockfile`. The SQLite tests use Node's built-in SQLite and create temporary files. They need a writable temporary directory.
 
 1. Trace the port in `packages/events/src/index.ts` and read its executable contract in `packages/events/src/testing.ts`. Follow `packages/events/test/events.test.ts` for an in-memory or decorated implementation. For persistence, follow the fixture in `examples/sqlite/node-test/store.test.ts`: two independently opened connections share one temporary database.
-2. Exercise `testCommerceStore` through `@commerce-primitives/events/testing` with two clients and a reader observing the same data. Confirm that receipt lookup precedes version and expiry checks. Replaying the original key and digest returns the original receipt. Reusing the key with a changed digest produces an idempotency conflict.
+2. Exercise `testCommerceStore` through `@commerceworker/events/testing` with two clients and a reader observing the same data. Confirm that receipt lookup precedes version and expiry checks. Replaying the original key and digest returns the original receipt. Reusing the key with a changed digest produces an idempotency conflict.
 3. For changes to commit behavior, test a stale dependency or a late failure. Compare records, receipts, events and due entries before and after. For durability, close and reopen after a successful commit whose caller missed the reply, then replay the exact command.
 4. Exercise `testEventReader` for reader implementations. Seed at least two events under the test tenant, or reuse the fixture populated by the store contract as the SQLite test does. Test paging and polling across the last page when changing cursors.
 5. Run the reference suites and the test for the implementation under change.

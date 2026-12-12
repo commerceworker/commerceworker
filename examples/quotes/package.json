@@ -1,14 +1,14 @@
 {
-  "name": "@commerce-examples/quotes",
+  "name": "@commerceworker/example-quotes",
   "private": true,
   "type": "module",
   "dependencies": {
-    "@commerce-primitives/catalog": "workspace:*",
-    "@commerce-primitives/money": "workspace:*",
-    "@commerce-primitives/pricing": "workspace:*",
-    "@commerce-primitives/promotion": "workspace:*",
-    "@commerce-primitives/shipping": "workspace:*",
-    "@commerce-primitives/tax": "workspace:*",
-    "@commerce-primitives/util": "workspace:*"
+    "@commerceworker/catalog": "workspace:*",
+    "@commerceworker/money": "workspace:*",
+    "@commerceworker/pricing": "workspace:*",
+    "@commerceworker/promotion": "workspace:*",
+    "@commerceworker/shipping": "workspace:*",
+    "@commerceworker/tax": "workspace:*",
+    "@commerceworker/util": "workspace:*"
   }
 }

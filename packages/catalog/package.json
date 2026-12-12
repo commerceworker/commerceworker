@@ -1,5 +1,5 @@
 {
-  "name": "@commerce-primitives/catalog",
+  "name": "@commerceworker/catalog",
   "version": "0.1.0",
   "license": "MIT",
   "type": "module",
@@ -29,6 +29,6 @@
     "node": ">=24"
   },
   "dependencies": {
-    "@commerce-primitives/util": "workspace:*"
+    "@commerceworker/util": "workspace:*"
   }
 }

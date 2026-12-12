@@ -1,6 +1,6 @@
-import { type Currency, nonnegative, roundRatio } from '@commerce-primitives/money';
-import type { PromotionRule } from '@commerce-primitives/promotion';
-import { boundedList, context, fields, id, integer, requireValid } from '@commerce-primitives/util';
+import { type Currency, nonnegative, roundRatio } from '@commerceworker/money';
+import type { PromotionRule } from '@commerceworker/promotion';
+import { boundedList, context, fields, id, integer, requireValid } from '@commerceworker/util';
 import { type QuoteRequest, validatePriceRequest } from './index.ts';
 
 function copyRule(r: PromotionRule, code: Currency): PromotionRule {

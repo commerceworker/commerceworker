@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
-import type { CommerceStore, JsonObject } from '@commerce-primitives/events';
-import { MemoryCommerceStore } from '@commerce-primitives/events/testing';
-import { InventoryService } from '@commerce-primitives/inventory';
-import { MemoryPaymentProcessor } from '@commerce-primitives/payment/testing';
-import { id } from '@commerce-primitives/util';
+import type { CommerceStore, JsonObject } from '@commerceworker/events';
+import { MemoryCommerceStore } from '@commerceworker/events/testing';
+import { InventoryService } from '@commerceworker/inventory';
+import { MemoryPaymentProcessor } from '@commerceworker/payment/testing';
+import { id } from '@commerceworker/util';
 import { checkoutServices } from '../../checkout/purchase.ts';
 import { cancelOnAccount } from '../../post-purchase/cancel-on-account.ts';
 import { confirmInvoice } from '../../post-purchase/confirm-invoice.ts';

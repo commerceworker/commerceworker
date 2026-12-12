@@ -6,8 +6,8 @@ import {
   nonnegative,
   type Rounding,
   roundRatio,
-} from '@commerce-primitives/money';
-import { boundedList, id, integer, requireValid, uniqueIndex } from '@commerce-primitives/util';
+} from '@commerceworker/money';
+import { boundedList, id, integer, requireValid, uniqueIndex } from '@commerceworker/util';
 export interface EligibleLine {
   readonly id: string;
   readonly variantId: string;

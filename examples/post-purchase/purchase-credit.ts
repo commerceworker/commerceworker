@@ -7,8 +7,8 @@ import {
   runCommand,
   type Snapshot,
   writeEntity,
-} from '@commerce-primitives/events';
-import { decodeMoney, encodeMoney } from '@commerce-primitives/money';
+} from '@commerceworker/events';
+import { decodeMoney, encodeMoney } from '@commerceworker/money';
 import {
   type Context,
   checkAbort,
@@ -18,7 +18,7 @@ import {
   identifier,
   natural,
   requireValid,
-} from '@commerce-primitives/util';
+} from '@commerceworker/util';
 
 export type CreditRequest = Readonly<{
   account: string;

@@ -1,4 +1,4 @@
-# @commerce-primitives/order
+# @commerceworker/order
 
 Construct `OrderService` with a clock and with order, payment and inventory access to the same tenant-local atomic store. Pass a trusted quote from `QuoteEngine` to `place`. Use the order ID as the payment ID. Placement checks price, currency, payment state, physical SKUs and quantities. It allocates the reservation, claims the checkout and archives the accepted quote in one commit. `preparePlacement` exposes that mutation for a checkout that also needs to convert its cart in the same transaction.
 

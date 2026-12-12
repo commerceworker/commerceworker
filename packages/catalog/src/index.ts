@@ -6,7 +6,7 @@ import {
   integer,
   requireValid,
   uniqueIndex,
-} from '@commerce-primitives/util';
+} from '@commerceworker/util';
 export interface Variant {
   readonly tenant: Id<'tenant'>;
   readonly id: string;

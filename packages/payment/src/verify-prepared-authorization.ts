@@ -4,8 +4,8 @@ import {
   commandDigest,
   encodeCanonicalJson,
   type Prepared,
-} from '@commerce-primitives/events';
-import { boundedList, checkAbort, natural, requireValid } from '@commerce-primitives/util';
+} from '@commerceworker/events';
+import { boundedList, checkAbort, natural, requireValid } from '@commerceworker/util';
 import { decodeAttempt } from './attempt.ts';
 import { normalize, type PaymentAction, type PaymentResult } from './model.ts';
 import { paymentAttemptId } from './payment-service.ts';

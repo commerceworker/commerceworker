@@ -1,10 +1,10 @@
-# @commerce-primitives/events
+# @commerceworker/events
 
-Declare a workspace dependency on `@commerce-primitives/events` with `workspace:*`. Implement CommerceStore and EventReader over the same tenant-local transaction boundary. Run the contract with two clients that share a fresh backend.
+Declare a workspace dependency on `@commerceworker/events` with `workspace:*`. Implement CommerceStore and EventReader over the same tenant-local transaction boundary. Run the contract with two clients that share a fresh backend.
 
 ```ts
-import { ManualClock } from '@commerce-primitives/util/testing'
-import { MemoryCommerceStore, testCommerceStore } from '@commerce-primitives/events/testing'
+import { ManualClock } from '@commerceworker/util/testing'
+import { MemoryCommerceStore, testCommerceStore } from '@commerceworker/events/testing'
 
 const clock = new ManualClock()
 const store = new MemoryCommerceStore(clock)

@@ -5,7 +5,7 @@ import {
   fulfillment,
   fulfillmentLines,
   fulfillmentQuantities,
-} from '@commerce-primitives/fulfillment';
+} from '@commerceworker/fulfillment';
 import {
   boundedList,
   CapacityError,
@@ -14,7 +14,7 @@ import {
   natural,
   requireValid,
   uniqueIndex,
-} from '@commerce-primitives/util';
+} from '@commerceworker/util';
 export type OrderLine = Readonly<{
   id: string;
   kind: 'physical' | 'digital';

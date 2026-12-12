@@ -1,17 +1,13 @@
-import { CartService } from '@commerce-primitives/cart';
-import { CheckoutService } from '@commerce-primitives/checkout';
-import type { CommerceStore } from '@commerce-primitives/events';
-import { MemoryCommerceStore } from '@commerce-primitives/events/testing';
-import { InventoryService } from '@commerce-primitives/inventory';
-import { OrderService } from '@commerce-primitives/order';
-import { type PaymentProvider, PaymentService } from '@commerce-primitives/payment';
-import { MemoryPaymentProcessor } from '@commerce-primitives/payment/testing';
-import {
-  QuoteEngine,
-  type QuoteEngineOptions,
-  type QuoteRequest,
-} from '@commerce-primitives/pricing';
-import { id, requireValid } from '@commerce-primitives/util';
+import { CartService } from '@commerceworker/cart';
+import { CheckoutService } from '@commerceworker/checkout';
+import type { CommerceStore } from '@commerceworker/events';
+import { MemoryCommerceStore } from '@commerceworker/events/testing';
+import { InventoryService } from '@commerceworker/inventory';
+import { OrderService } from '@commerceworker/order';
+import { type PaymentProvider, PaymentService } from '@commerceworker/payment';
+import { MemoryPaymentProcessor } from '@commerceworker/payment/testing';
+import { QuoteEngine, type QuoteEngineOptions, type QuoteRequest } from '@commerceworker/pricing';
+import { id, requireValid } from '@commerceworker/util';
 
 export function checkoutServices(
   options: QuoteEngineOptions,

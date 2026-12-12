@@ -3,8 +3,8 @@ import {
   encodeCanonicalJson,
   IdempotencyConflictError,
   VersionConflictError,
-} from '@commerce-primitives/events';
-import { type Context, checkAbort, context, requireValid } from '@commerce-primitives/util';
+} from '@commerceworker/events';
+import { type Context, checkAbort, context, requireValid } from '@commerceworker/util';
 import type {
   DispatchExport,
   DispatchNotice,

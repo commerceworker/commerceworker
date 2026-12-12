@@ -1,15 +1,15 @@
 {
-  "name": "@commerce-examples/checkout",
+  "name": "@commerceworker/example-checkout",
   "private": true,
   "type": "module",
   "dependencies": {
-    "@commerce-primitives/util": "workspace:*",
-    "@commerce-primitives/events": "workspace:*",
-    "@commerce-primitives/cart": "workspace:*",
-    "@commerce-primitives/pricing": "workspace:*",
-    "@commerce-primitives/inventory": "workspace:*",
-    "@commerce-primitives/payment": "workspace:*",
-    "@commerce-primitives/order": "workspace:*",
-    "@commerce-primitives/checkout": "workspace:*"
+    "@commerceworker/util": "workspace:*",
+    "@commerceworker/events": "workspace:*",
+    "@commerceworker/cart": "workspace:*",
+    "@commerceworker/pricing": "workspace:*",
+    "@commerceworker/inventory": "workspace:*",
+    "@commerceworker/payment": "workspace:*",
+    "@commerceworker/order": "workspace:*",
+    "@commerceworker/checkout": "workspace:*"
   }
 }

@@ -1,6 +1,6 @@
-import type { PaymentProvider } from '@commerce-primitives/payment';
-import { MemoryPaymentProcessor } from '@commerce-primitives/payment/testing';
-import { type Clock, requireValid, SystemClock } from '@commerce-primitives/util';
+import type { PaymentProvider } from '@commerceworker/payment';
+import { MemoryPaymentProcessor } from '@commerceworker/payment/testing';
+import { type Clock, requireValid, SystemClock } from '@commerceworker/util';
 import { acceptPurchase, checkoutServices } from '../checkout/purchase.ts';
 import { basketWithClock } from '../quotes/basket.ts';
 import { SqliteCommerceStore } from './sqlite-store.ts';

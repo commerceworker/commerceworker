@@ -6,17 +6,10 @@ import {
   type Snapshot,
   VersionConflictError,
   writeEntity,
-} from '@commerce-primitives/events';
-import type { PaymentService } from '@commerce-primitives/payment';
-import { signatureFields, type WebhookVerifier } from '@commerce-primitives/security';
-import {
-  type Context,
-  context,
-  fields,
-  id,
-  identifier,
-  requireValid,
-} from '@commerce-primitives/util';
+} from '@commerceworker/events';
+import type { PaymentService } from '@commerceworker/payment';
+import { signatureFields, type WebhookVerifier } from '@commerceworker/security';
+import { type Context, context, fields, id, identifier, requireValid } from '@commerceworker/util';
 
 // One trusted endpoint configuration selects its tenant and processor account.
 export async function acceptDelivery(

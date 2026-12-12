@@ -1,11 +1,11 @@
-import { MemoryCommerceStore } from '@commerce-primitives/events/testing';
-import { currency, money } from '@commerce-primitives/money';
-import { type PaymentProvider, PaymentService } from '@commerce-primitives/payment';
-import { MemoryPaymentProcessor } from '@commerce-primitives/payment/testing';
-import { signedBytes, WebhookVerifier } from '@commerce-primitives/security';
-import { MemoryWebhookKeys } from '@commerce-primitives/security/testing';
-import { type Context, id, requireValid } from '@commerce-primitives/util';
-import { ManualClock } from '@commerce-primitives/util/testing';
+import { MemoryCommerceStore } from '@commerceworker/events/testing';
+import { currency, money } from '@commerceworker/money';
+import { type PaymentProvider, PaymentService } from '@commerceworker/payment';
+import { MemoryPaymentProcessor } from '@commerceworker/payment/testing';
+import { signedBytes, WebhookVerifier } from '@commerceworker/security';
+import { MemoryWebhookKeys } from '@commerceworker/security/testing';
+import { type Context, id, requireValid } from '@commerceworker/util';
+import { ManualClock } from '@commerceworker/util/testing';
 import { acceptDelivery, processDelivery } from './webhook.ts';
 
 export async function recoverCharge(signal: AbortSignal): Promise<void> {

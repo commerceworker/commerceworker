@@ -7,7 +7,7 @@ import {
   nonnegative,
   type Rounding,
   roundRatio,
-} from '@commerce-primitives/money';
+} from '@commerceworker/money';
 import {
   type Context,
   context,
@@ -16,7 +16,7 @@ import {
   integer,
   requireValid,
   uniqueIndex,
-} from '@commerce-primitives/util';
+} from '@commerceworker/util';
 export interface TaxLine {
   readonly id: string;
   readonly taxClass: string;

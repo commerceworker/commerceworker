@@ -1,7 +1,7 @@
-import type { Mutation } from '@commerce-primitives/events';
-import type { HoldLine } from '@commerce-primitives/inventory';
-import type { PaymentAction } from '@commerce-primitives/payment';
-import type { Quote, QuoteRequest } from '@commerce-primitives/pricing';
+import type { Mutation } from '@commerceworker/events';
+import type { HoldLine } from '@commerceworker/inventory';
+import type { PaymentAction } from '@commerceworker/payment';
+import type { Quote, QuoteRequest } from '@commerceworker/pricing';
 import {
   boundedList,
   type Context,
@@ -9,7 +9,7 @@ import {
   identifier,
   natural,
   requireValid,
-} from '@commerce-primitives/util';
+} from '@commerceworker/util';
 
 export type CheckoutState =
   | 'draft'

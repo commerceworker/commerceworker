@@ -1,7 +1,7 @@
 export { MemoryCatalogReader } from '../testing/memory-catalog-reader.ts';
 
-import { type Context, id, requireValid } from '@commerce-primitives/util';
-import { expectRefusal } from '@commerce-primitives/util/testing';
+import { type Context, id, requireValid } from '@commerceworker/util';
+import { expectRefusal } from '@commerceworker/util/testing';
 import { type CatalogReader, resolveVariants, type Variant } from './index.ts';
 export async function testCatalogReader(
   create: (rows: readonly Variant[]) => CatalogReader,

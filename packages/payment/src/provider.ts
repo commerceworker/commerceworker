@@ -1,4 +1,4 @@
-import { fields, identifier, natural, requireValid } from '@commerce-primitives/util';
+import { fields, identifier, natural, requireValid } from '@commerceworker/util';
 import { type Amount, amount, type Kind, methodRef } from './model.ts';
 export type AttemptLookup = Readonly<{
   tenant: string;

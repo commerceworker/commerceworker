@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import { getHeapStatistics } from 'node:v8';
-import { type Cart, type CartCommand, CartService, prepareCart } from '@commerce-primitives/cart';
-import { MemoryCommerceStore } from '@commerce-primitives/events/testing';
-import { type Context, id } from '@commerce-primitives/util';
-import { ManualClock } from '@commerce-primitives/util/testing';
+import { type Cart, type CartCommand, CartService, prepareCart } from '@commerceworker/cart';
+import { MemoryCommerceStore } from '@commerceworker/events/testing';
+import { type Context, id } from '@commerceworker/util';
+import { ManualClock } from '@commerceworker/util/testing';
 
 const ctx: Context = { tenant: id('shop'), correlation: id('benchmark') };
 const key = { kind: 'cart', id: 'basket' };

@@ -1,4 +1,4 @@
-import { boundedList, identifier, natural, requireValid } from '@commerce-primitives/util';
+import { boundedList, identifier, natural, requireValid } from '@commerceworker/util';
 import type { ReservationSlice } from './reservation.ts';
 
 export function verifyPurchaseStock(

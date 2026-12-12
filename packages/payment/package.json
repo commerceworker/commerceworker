@@ -1,5 +1,5 @@
 {
-  "name": "@commerce-primitives/payment",
+  "name": "@commerceworker/payment",
   "version": "0.1.0",
   "license": "MIT",
   "type": "module",
@@ -29,8 +29,8 @@
     "node": ">=24"
   },
   "dependencies": {
-    "@commerce-primitives/util": "workspace:*",
-    "@commerce-primitives/money": "workspace:*",
-    "@commerce-primitives/events": "workspace:*"
+    "@commerceworker/util": "workspace:*",
+    "@commerceworker/money": "workspace:*",
+    "@commerceworker/events": "workspace:*"
   }
 }

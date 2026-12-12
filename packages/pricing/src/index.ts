@@ -1,13 +1,7 @@
-import {
-  type Currency,
-  currency,
-  type Money,
-  money,
-  nonnegative,
-} from '@commerce-primitives/money';
-import type { DiscountAllocation, PromotionRule } from '@commerce-primitives/promotion';
-import type { ShippingOffer } from '@commerce-primitives/shipping';
-import type { TaxRate } from '@commerce-primitives/tax';
+import { type Currency, currency, type Money, money, nonnegative } from '@commerceworker/money';
+import type { DiscountAllocation, PromotionRule } from '@commerceworker/promotion';
+import type { ShippingOffer } from '@commerceworker/shipping';
+import type { TaxRate } from '@commerceworker/tax';
 import {
   type Context,
   context,
@@ -16,7 +10,7 @@ import {
   integer,
   requireValid,
   uniqueIndex,
-} from '@commerce-primitives/util';
+} from '@commerceworker/util';
 
 export {
   QuoteEngine,

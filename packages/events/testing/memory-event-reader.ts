@@ -1,4 +1,4 @@
-import type { Context } from '@commerce-primitives/util';
+import type { Context } from '@commerceworker/util';
 import type { EventPage, EventReader } from '../src/index.ts';
 export class MemoryEventReader implements EventReader {
   #reader: EventReader;

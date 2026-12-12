@@ -1,5 +1,5 @@
 {
-  "name": "@commerce-primitives/order",
+  "name": "@commerceworker/order",
   "version": "0.1.0",
   "license": "MIT",
   "type": "module",
@@ -23,12 +23,12 @@
     "node": ">=24"
   },
   "dependencies": {
-    "@commerce-primitives/util": "workspace:*",
-    "@commerce-primitives/money": "workspace:*",
-    "@commerce-primitives/events": "workspace:*",
-    "@commerce-primitives/pricing": "workspace:*",
-    "@commerce-primitives/fulfillment": "workspace:*",
-    "@commerce-primitives/inventory": "workspace:*",
-    "@commerce-primitives/payment": "workspace:*"
+    "@commerceworker/util": "workspace:*",
+    "@commerceworker/money": "workspace:*",
+    "@commerceworker/events": "workspace:*",
+    "@commerceworker/pricing": "workspace:*",
+    "@commerceworker/fulfillment": "workspace:*",
+    "@commerceworker/inventory": "workspace:*",
+    "@commerceworker/payment": "workspace:*"
   }
 }

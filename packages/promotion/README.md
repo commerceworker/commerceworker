@@ -1,10 +1,10 @@
-# @commerce-primitives/promotion
+# @commerceworker/promotion
 
 Add the workspace dependency with `workspace:*`. Rules apply in ascending priority and ASCII rule-ID order over the remaining eligible balance. Within an exclusive group, the first rule awarding a positive discount wins. Validity begins at startsAt and ends immediately before endsAt.
 
 ```ts
-import { applyPromotions } from '@commerce-primitives/promotion'
-import { currency, money } from '@commerce-primitives/money'
+import { applyPromotions } from '@commerceworker/promotion'
+import { currency, money } from '@commerceworker/money'
 
 const usd = currency('USD')
 const result = applyPromotions([{ id: 'line', variantId: 'book', gross: money(101n, usd) }],

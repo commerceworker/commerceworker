@@ -1,5 +1,5 @@
 {
-  "name": "commerce-primitives-workspace",
+  "name": "@commerceworker/workspace",
   "license": "MIT",
   "private": true,
   "type": "module",

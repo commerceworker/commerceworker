@@ -1,12 +1,12 @@
-# @commerce-primitives/cart
+# @commerceworker/cart
 
 A cart records purchase intent in one currency. Each edit applies to one expected cart version. Line IDs are decimal ordinals allocated from a persisted high-water mark. Removing a line and adding its variant again assigns a new ID.
 
 ```ts
-import { CartService } from '@commerce-primitives/cart'
-import { MemoryCommerceStore } from '@commerce-primitives/events/testing'
-import { id, type Context } from '@commerce-primitives/util'
-import { ManualClock } from '@commerce-primitives/util/testing'
+import { CartService } from '@commerceworker/cart'
+import { MemoryCommerceStore } from '@commerceworker/events/testing'
+import { id, type Context } from '@commerceworker/util'
+import { ManualClock } from '@commerceworker/util/testing'
 
 const clock = new ManualClock()
 const store = new MemoryCommerceStore(clock)

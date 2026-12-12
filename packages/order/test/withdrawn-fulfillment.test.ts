@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { allocatableOrderQuantities, decideOrder, type Order } from '@commerce-primitives/order';
+import { allocatableOrderQuantities, decideOrder, type Order } from '@commerceworker/order';
 
 test('withdrawn shipments stay within the ordered quantity individually and free units for reuse', () => {
   const order: Order = {

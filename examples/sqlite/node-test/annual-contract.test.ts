@@ -3,7 +3,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { id } from '@commerce-primitives/util';
+import { id } from '@commerceworker/util';
 import { bookSignedContract, recordDecision } from '../../foundations/annual-contract.ts';
 import { SqliteCommerceStore } from '../sqlite-store.ts';
 

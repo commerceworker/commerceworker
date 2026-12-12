@@ -1,6 +1,6 @@
-import { CartService } from '@commerce-primitives/cart';
-import { InventoryService } from '@commerce-primitives/inventory';
-import { type Context, id, SystemClock } from '@commerce-primitives/util';
+import { CartService } from '@commerceworker/cart';
+import { InventoryService } from '@commerceworker/inventory';
+import { type Context, id, SystemClock } from '@commerceworker/util';
 import { placeHold } from '../reservations/place-hold.ts';
 import { SqliteCommerceStore } from './sqlite-store.ts';
 

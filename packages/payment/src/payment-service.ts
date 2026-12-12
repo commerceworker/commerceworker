@@ -13,7 +13,7 @@ import {
   TimedStore,
   VersionConflictError,
   writeEntity,
-} from '@commerce-primitives/events';
+} from '@commerceworker/events';
 import {
   type Clock,
   type Context,
@@ -25,7 +25,7 @@ import {
   natural,
   requireValid,
   TimedOperation,
-} from '@commerce-primitives/util';
+} from '@commerceworker/util';
 import { type Attempt, decodeAttempt } from './attempt.ts';
 import {
   type Action,

@@ -1,6 +1,6 @@
-import { roundRatio } from '@commerce-primitives/money';
-import { type Id, id, integer, requireValid } from '@commerce-primitives/util';
-import { type FixtureLimits, FixtureTable } from '@commerce-primitives/util/testing';
+import { roundRatio } from '@commerceworker/money';
+import { type Id, id, integer, requireValid } from '@commerceworker/util';
+import { type FixtureLimits, FixtureTable } from '@commerceworker/util/testing';
 import { calculateBuckets } from '../src/calculate-buckets.ts';
 import {
   type TaxLine,

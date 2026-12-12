@@ -6,11 +6,11 @@ import {
   CartService,
   decideCart,
   decodeCart,
-} from '@commerce-primitives/cart';
-import type { Command } from '@commerce-primitives/events';
-import { MemoryCommerceStore } from '@commerce-primitives/events/testing';
-import { type Context, id } from '@commerce-primitives/util';
-import { ManualClock } from '@commerce-primitives/util/testing';
+} from '@commerceworker/cart';
+import type { Command } from '@commerceworker/events';
+import { MemoryCommerceStore } from '@commerceworker/events/testing';
+import { type Context, id } from '@commerceworker/util';
+import { ManualClock } from '@commerceworker/util/testing';
 
 const ctx: Context = { tenant: id('shop'), correlation: id('test') },
   signal = new AbortController().signal;

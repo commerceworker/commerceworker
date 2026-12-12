@@ -6,10 +6,10 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { type TestContext, test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
-import { CartService } from '@commerce-primitives/cart';
-import type { ChangeSet } from '@commerce-primitives/events';
-import { testCommerceStore, testEventReader } from '@commerce-primitives/events/testing';
-import { type Context, id } from '@commerce-primitives/util';
+import { CartService } from '@commerceworker/cart';
+import type { ChangeSet } from '@commerceworker/events';
+import { testCommerceStore, testEventReader } from '@commerceworker/events/testing';
+import { type Context, id } from '@commerceworker/util';
 import { SqliteCommerceStore } from '../sqlite-store.ts';
 
 const ctx: Context = { tenant: id('shop'), correlation: id('run') },

@@ -44,295 +44,295 @@ importers:
 
   examples/checkout:
     dependencies:
-      '@commerce-primitives/cart':
+      '@commerceworker/cart':
         specifier: workspace:*
         version: link:../../packages/cart
-      '@commerce-primitives/checkout':
+      '@commerceworker/checkout':
         specifier: workspace:*
         version: link:../../packages/checkout
-      '@commerce-primitives/events':
+      '@commerceworker/events':
         specifier: workspace:*
         version: link:../../packages/events
-      '@commerce-primitives/inventory':
+      '@commerceworker/inventory':
         specifier: workspace:*
         version: link:../../packages/inventory
-      '@commerce-primitives/order':
+      '@commerceworker/order':
         specifier: workspace:*
         version: link:../../packages/order
-      '@commerce-primitives/payment':
+      '@commerceworker/payment':
         specifier: workspace:*
         version: link:../../packages/payment
-      '@commerce-primitives/pricing':
+      '@commerceworker/pricing':
         specifier: workspace:*
         version: link:../../packages/pricing
-      '@commerce-primitives/util':
+      '@commerceworker/util':
         specifier: workspace:*
         version: link:../../packages/util
 
   examples/financial:
     dependencies:
-      '@commerce-primitives/events':
+      '@commerceworker/events':
         specifier: workspace:*
         version: link:../../packages/events
-      '@commerce-primitives/money':
+      '@commerceworker/money':
         specifier: workspace:*
         version: link:../../packages/money
-      '@commerce-primitives/payment':
+      '@commerceworker/payment':
         specifier: workspace:*
         version: link:../../packages/payment
-      '@commerce-primitives/security':
+      '@commerceworker/security':
         specifier: workspace:*
         version: link:../../packages/security
-      '@commerce-primitives/util':
+      '@commerceworker/util':
         specifier: workspace:*
         version: link:../../packages/util
 
   examples/foundations:
     dependencies:
-      '@commerce-primitives/events':
+      '@commerceworker/events':
         specifier: workspace:*
         version: link:../../packages/events
-      '@commerce-primitives/money':
+      '@commerceworker/money':
         specifier: workspace:*
         version: link:../../packages/money
-      '@commerce-primitives/util':
+      '@commerceworker/util':
         specifier: workspace:*
         version: link:../../packages/util
 
   examples/post-purchase:
     dependencies:
-      '@commerce-primitives/events':
+      '@commerceworker/events':
         specifier: workspace:*
         version: link:../../packages/events
-      '@commerce-primitives/inventory':
+      '@commerceworker/inventory':
         specifier: workspace:*
         version: link:../../packages/inventory
-      '@commerce-primitives/money':
+      '@commerceworker/money':
         specifier: workspace:*
         version: link:../../packages/money
-      '@commerce-primitives/order':
+      '@commerceworker/order':
         specifier: workspace:*
         version: link:../../packages/order
-      '@commerce-primitives/payment':
+      '@commerceworker/payment':
         specifier: workspace:*
         version: link:../../packages/payment
-      '@commerce-primitives/pricing':
+      '@commerceworker/pricing':
         specifier: workspace:*
         version: link:../../packages/pricing
-      '@commerce-primitives/util':
+      '@commerceworker/util':
         specifier: workspace:*
         version: link:../../packages/util
 
   examples/quotes:
     dependencies:
-      '@commerce-primitives/catalog':
+      '@commerceworker/catalog':
         specifier: workspace:*
         version: link:../../packages/catalog
-      '@commerce-primitives/money':
+      '@commerceworker/money':
         specifier: workspace:*
         version: link:../../packages/money
-      '@commerce-primitives/pricing':
+      '@commerceworker/pricing':
         specifier: workspace:*
         version: link:../../packages/pricing
-      '@commerce-primitives/promotion':
+      '@commerceworker/promotion':
         specifier: workspace:*
         version: link:../../packages/promotion
-      '@commerce-primitives/shipping':
+      '@commerceworker/shipping':
         specifier: workspace:*
         version: link:../../packages/shipping
-      '@commerce-primitives/tax':
+      '@commerceworker/tax':
         specifier: workspace:*
         version: link:../../packages/tax
-      '@commerce-primitives/util':
+      '@commerceworker/util':
         specifier: workspace:*
         version: link:../../packages/util
 
   examples/reservations:
     dependencies:
-      '@commerce-primitives/cart':
+      '@commerceworker/cart':
         specifier: workspace:*
         version: link:../../packages/cart
-      '@commerce-primitives/events':
+      '@commerceworker/events':
         specifier: workspace:*
         version: link:../../packages/events
-      '@commerce-primitives/inventory':
+      '@commerceworker/inventory':
         specifier: workspace:*
         version: link:../../packages/inventory
-      '@commerce-primitives/util':
+      '@commerceworker/util':
         specifier: workspace:*
         version: link:../../packages/util
 
   examples/sqlite:
     dependencies:
-      '@commerce-primitives/cart':
+      '@commerceworker/cart':
         specifier: workspace:*
         version: link:../../packages/cart
-      '@commerce-primitives/events':
+      '@commerceworker/events':
         specifier: workspace:*
         version: link:../../packages/events
-      '@commerce-primitives/inventory':
+      '@commerceworker/inventory':
         specifier: workspace:*
         version: link:../../packages/inventory
-      '@commerce-primitives/payment':
+      '@commerceworker/payment':
         specifier: workspace:*
         version: link:../../packages/payment
-      '@commerce-primitives/util':
+      '@commerceworker/util':
         specifier: workspace:*
         version: link:../../packages/util
 
   packages/cart:
     dependencies:
-      '@commerce-primitives/events':
+      '@commerceworker/events':
         specifier: workspace:*
         version: link:../events
-      '@commerce-primitives/util':
+      '@commerceworker/util':
         specifier: workspace:*
         version: link:../util
 
   packages/catalog:
     dependencies:
-      '@commerce-primitives/util':
+      '@commerceworker/util':
         specifier: workspace:*
         version: link:../util
 
   packages/checkout:
     dependencies:
-      '@commerce-primitives/cart':
+      '@commerceworker/cart':
         specifier: workspace:*
         version: link:../cart
-      '@commerce-primitives/events':
+      '@commerceworker/events':
         specifier: workspace:*
         version: link:../events
-      '@commerce-primitives/inventory':
+      '@commerceworker/inventory':
         specifier: workspace:*
         version: link:../inventory
-      '@commerce-primitives/order':
+      '@commerceworker/order':
         specifier: workspace:*
         version: link:../order
-      '@commerce-primitives/payment':
+      '@commerceworker/payment':
         specifier: workspace:*
         version: link:../payment
-      '@commerce-primitives/pricing':
+      '@commerceworker/pricing':
         specifier: workspace:*
         version: link:../pricing
-      '@commerce-primitives/util':
+      '@commerceworker/util':
         specifier: workspace:*
         version: link:../util
 
   packages/events:
     dependencies:
-      '@commerce-primitives/util':
+      '@commerceworker/util':
         specifier: workspace:*
         version: link:../util
 
   packages/fulfillment:
     dependencies:
-      '@commerce-primitives/util':
+      '@commerceworker/util':
         specifier: workspace:*
         version: link:../util
 
   packages/inventory:
     dependencies:
-      '@commerce-primitives/events':
+      '@commerceworker/events':
         specifier: workspace:*
         version: link:../events
-      '@commerce-primitives/util':
+      '@commerceworker/util':
         specifier: workspace:*
         version: link:../util
 
   packages/money:
     dependencies:
-      '@commerce-primitives/util':
+      '@commerceworker/util':
         specifier: workspace:*
         version: link:../util
 
   packages/order:
     dependencies:
-      '@commerce-primitives/events':
+      '@commerceworker/events':
         specifier: workspace:*
         version: link:../events
-      '@commerce-primitives/fulfillment':
+      '@commerceworker/fulfillment':
         specifier: workspace:*
         version: link:../fulfillment
-      '@commerce-primitives/inventory':
+      '@commerceworker/inventory':
         specifier: workspace:*
         version: link:../inventory
-      '@commerce-primitives/money':
+      '@commerceworker/money':
         specifier: workspace:*
         version: link:../money
-      '@commerce-primitives/payment':
+      '@commerceworker/payment':
         specifier: workspace:*
         version: link:../payment
-      '@commerce-primitives/pricing':
+      '@commerceworker/pricing':
         specifier: workspace:*
         version: link:../pricing
-      '@commerce-primitives/util':
+      '@commerceworker/util':
         specifier: workspace:*
         version: link:../util
 
   packages/payment:
     dependencies:
-      '@commerce-primitives/events':
+      '@commerceworker/events':
         specifier: workspace:*
         version: link:../events
-      '@commerce-primitives/money':
+      '@commerceworker/money':
         specifier: workspace:*
         version: link:../money
-      '@commerce-primitives/util':
+      '@commerceworker/util':
         specifier: workspace:*
         version: link:../util
 
   packages/pricing:
     dependencies:
-      '@commerce-primitives/catalog':
+      '@commerceworker/catalog':
         specifier: workspace:*
         version: link:../catalog
-      '@commerce-primitives/money':
+      '@commerceworker/money':
         specifier: workspace:*
         version: link:../money
-      '@commerce-primitives/promotion':
+      '@commerceworker/promotion':
         specifier: workspace:*
         version: link:../promotion
-      '@commerce-primitives/shipping':
+      '@commerceworker/shipping':
         specifier: workspace:*
         version: link:../shipping
-      '@commerce-primitives/tax':
+      '@commerceworker/tax':
         specifier: workspace:*
         version: link:../tax
-      '@commerce-primitives/util':
+      '@commerceworker/util':
         specifier: workspace:*
         version: link:../util
 
   packages/promotion:
     dependencies:
-      '@commerce-primitives/money':
+      '@commerceworker/money':
         specifier: workspace:*
         version: link:../money
-      '@commerce-primitives/util':
+      '@commerceworker/util':
         specifier: workspace:*
         version: link:../util
 
   packages/security:
     dependencies:
-      '@commerce-primitives/util':
+      '@commerceworker/util':
         specifier: workspace:*
         version: link:../util
 
   packages/shipping:
     dependencies:
-      '@commerce-primitives/money':
+      '@commerceworker/money':
         specifier: workspace:*
         version: link:../money
-      '@commerce-primitives/util':
+      '@commerceworker/util':
         specifier: workspace:*
         version: link:../util
 
   packages/tax:
     dependencies:
-      '@commerce-primitives/money':
+      '@commerceworker/money':
         specifier: workspace:*
         version: link:../money
-      '@commerce-primitives/util':
+      '@commerceworker/util':
         specifier: workspace:*
         version: link:../util
 

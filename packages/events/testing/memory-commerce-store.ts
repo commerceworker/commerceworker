@@ -8,7 +8,7 @@ import {
   id,
   integer,
   natural,
-} from '@commerce-primitives/util';
+} from '@commerceworker/util';
 import { IdempotencyConflictError } from '../src/idempotency-conflict-error.ts';
 import type {
   ChangeSet,
@@ -194,7 +194,8 @@ export class MemoryCommerceStore implements CommerceStore, EventReader {
     const p = this.#tenants.get(ctx.tenant);
     const k = opOf(op);
     const r = p?.receipts.get(k);
-    return r && r.expires > this.#clock.now() ? structuredClone(r.value) : null;
+    const now = natural(this.#clock.now());
+    return r && r.expires > now ? structuredClone(r.value) : null;
   }
   async read(
     input: Context,
@@ -220,7 +221,7 @@ export class MemoryCommerceStore implements CommerceStore, EventReader {
     const queue = id(query.queue);
     const offset = dueOffset(query.after, ctx.tenant, queue);
     const limit = integer(query.limit ?? Math.min(50, this.#limits.page), 1, this.#limits.page);
-    const now = this.#clock.now();
+    const now = natural(this.#clock.now());
     const rows = p?.scheduled.get(queue) ?? [];
     const start = offset ? lowerBound(rows, offset, true) : 0;
     const items: EntityKey[] = [];
@@ -258,8 +259,9 @@ export class MemoryCommerceStore implements CommerceStore, EventReader {
       if (!Array.isArray(list)) throw new CommerceError('invalid');
     record(change.result);
     const op = opOf(change.operation);
-    if (!/^[a-f0-9]{64}$/.test(change.digest)) throw new CommerceError('invalid');
-    const now = integer(this.#clock.now(), 0);
+    if (typeof change.digest !== 'string' || !/^[a-f0-9]{64}$/.test(change.digest))
+      throw new CommerceError('invalid');
+    const now = natural(this.#clock.now());
     const prior = p.receipts.get(op);
     if (prior && prior.expires > now) {
       if (prior.value.digest !== change.digest) throw new IdempotencyConflictError();
@@ -379,7 +381,8 @@ export class MemoryCommerceStore implements CommerceStore, EventReader {
       throw new CapacityError();
     // No await between preconditions and publication. All objects above are detached wire values.
     if (change.validFrom !== undefined || change.validUntil !== undefined)
-      validAt(change, integer(this.#clock.now(), 0));
+      validAt(change, natural(this.#clock.now()));
+    const expires = natural(now + l.replayMs);
     checkAbort(signal);
     this.#tenants.set(ctx.tenant, p);
     for (const k of expired) p.receipts.delete(k);
@@ -399,7 +402,7 @@ export class MemoryCommerceStore implements CommerceStore, EventReader {
       } else p.due.delete(k);
     }
     for (const e of events) p.events.push(e);
-    p.receipts.set(op, { ...receipt, expires: now + l.replayMs });
+    p.receipts.set(op, { ...receipt, expires });
     p.count += count;
     this.#count += count;
     this.#bytes += bytes;

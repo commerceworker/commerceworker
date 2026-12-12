@@ -1,11 +1,11 @@
 {
-  "name": "@commerce-examples/reservations",
+  "name": "@commerceworker/example-reservations",
   "private": true,
   "type": "module",
   "dependencies": {
-    "@commerce-primitives/cart": "workspace:*",
-    "@commerce-primitives/inventory": "workspace:*",
-    "@commerce-primitives/events": "workspace:*",
-    "@commerce-primitives/util": "workspace:*"
+    "@commerceworker/cart": "workspace:*",
+    "@commerceworker/inventory": "workspace:*",
+    "@commerceworker/events": "workspace:*",
+    "@commerceworker/util": "workspace:*"
   }
 }

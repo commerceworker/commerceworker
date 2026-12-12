@@ -1,5 +1,5 @@
-import { currency, decodeMoney, encodeMoney, type Money, money } from '@commerce-primitives/money';
-import { boundedList, fields, identifier, natural, requireValid } from '@commerce-primitives/util';
+import { currency, decodeMoney, encodeMoney, type Money, money } from '@commerceworker/money';
+import { boundedList, fields, identifier, natural, requireValid } from '@commerceworker/util';
 export type Amount = Readonly<{ currency: string; minor: string }>;
 export type Kind = 'authorize' | 'capture' | 'void' | 'refund';
 export type PaymentState =

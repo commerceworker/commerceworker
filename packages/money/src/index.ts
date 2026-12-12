@@ -1,4 +1,4 @@
-import { boundedList, CapacityError, CommerceError, id, integer } from '@commerce-primitives/util';
+import { boundedList, CapacityError, CommerceError, id, integer } from '@commerceworker/util';
 import { exponents } from './currencies.ts';
 import { CurrencyMismatchError } from './currency-mismatch-error.ts';
 

@@ -1,6 +1,6 @@
 ---
 name: commerce-packed-exports
-description: Change or troubleshoot a commerce-primitives public entry point when workspace resolution, packed declarations, or consumer runtime behavior is involved.
+description: Change or troubleshoot a commerceworker public entry point when workspace resolution, packed declarations, or consumer runtime behavior is involved.
 ---
 
 # Verify a packed export

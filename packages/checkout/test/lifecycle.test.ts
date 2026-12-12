@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { type CheckoutState, decideCheckout } from '@commerce-primitives/checkout';
+import { type CheckoutState, decideCheckout } from '@commerceworker/checkout';
 
 test('checkout accepts every defined edge and fences all terminal states', () => {
   const graph: Record<CheckoutState, readonly CheckoutState[]> = {

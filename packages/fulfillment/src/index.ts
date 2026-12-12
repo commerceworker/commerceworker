@@ -1,4 +1,4 @@
-import { boundedList, fields, identifier, natural, requireValid } from '@commerce-primitives/util';
+import { boundedList, fields, identifier, natural, requireValid } from '@commerceworker/util';
 export type FulfillmentLine = Readonly<{
   lineId: string;
   location: string | null;

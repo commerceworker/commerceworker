@@ -1,9 +1,9 @@
-# @commerce-primitives/money
+# @commerceworker/money
 
-Use `@commerce-primitives/money` as a workspace dependency with `workspace:*`. Money uses bigint minor units in memory and canonical integer strings on the wire.
+Use `@commerceworker/money` as a workspace dependency with `workspace:*`. Money uses bigint minor units in memory and canonical integer strings on the wire.
 
 ```ts
-import { allocate, currency, parseMoney } from '@commerce-primitives/money'
+import { allocate, currency, parseMoney } from '@commerceworker/money'
 
 const discount = parseMoney('0.05', currency('USD'))
 const lines = allocate(discount, ['C', 'A', 'B'].map(id => ({ id, weight: 1n })))

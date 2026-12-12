@@ -7,8 +7,8 @@ import {
   mergeMutations,
   runCommand,
   writeEntity,
-} from '@commerce-primitives/events';
-import type { DispatchSlice, InventoryService } from '@commerce-primitives/inventory';
+} from '@commerceworker/events';
+import type { DispatchSlice, InventoryService } from '@commerceworker/inventory';
 import {
   boundedList,
   type Context,
@@ -18,7 +18,7 @@ import {
   identifier,
   natural,
   requireValid,
-} from '@commerce-primitives/util';
+} from '@commerceworker/util';
 import type { CreditAuthority } from './purchase-credit.ts';
 import { verifyPurchaseStock } from './purchase-stock.ts';
 

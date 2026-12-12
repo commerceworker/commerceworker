@@ -1,4 +1,4 @@
-import { type Context, fields, identifier, natural, requireValid } from '@commerce-primitives/util';
+import { type Context, fields, identifier, natural, requireValid } from '@commerceworker/util';
 export type DeliveryFields = Readonly<{
   version: 'v1';
   deliveryId: string;

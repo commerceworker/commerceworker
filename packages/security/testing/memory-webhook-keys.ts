@@ -1,5 +1,5 @@
-import { boundedList, type Context, context, identifier, integer } from '@commerce-primitives/util';
-import { type FixtureLimits, FixtureTable } from '@commerce-primitives/util/testing';
+import { boundedList, type Context, context, identifier, integer } from '@commerceworker/util';
+import { type FixtureLimits, FixtureTable } from '@commerceworker/util/testing';
 import { type VerificationKey, verificationKey, type WebhookKeySource } from '../src/envelope.ts';
 export class MemoryWebhookKeys extends FixtureTable<VerificationKey> implements WebhookKeySource {
   #max: number;

@@ -1,5 +1,5 @@
-import type { CartService } from '@commerce-primitives/cart';
-import { type Context, integer } from '@commerce-primitives/util';
+import type { CartService } from '@commerceworker/cart';
+import { type Context, integer } from '@commerceworker/util';
 
 export async function expireCarts(
   carts: CartService,

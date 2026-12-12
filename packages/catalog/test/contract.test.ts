@@ -1,8 +1,8 @@
 import { test } from 'node:test';
-import { resolveVariants } from '@commerce-primitives/catalog';
-import { MemoryCatalogReader, testCatalogReader } from '@commerce-primitives/catalog/testing';
-import { TracedOperation } from '@commerce-primitives/util';
-import { MemoryTraceSink } from '@commerce-primitives/util/testing';
+import { resolveVariants } from '@commerceworker/catalog';
+import { MemoryCatalogReader, testCatalogReader } from '@commerceworker/catalog/testing';
+import { TracedOperation } from '@commerceworker/util';
+import { MemoryTraceSink } from '@commerceworker/util/testing';
 
 test('memory and traced implementations pass the same contract', async () => {
   for (const wrapped of [false, true])
@@ -19,7 +19,7 @@ test('memory and traced implementations pass the same contract', async () => {
 });
 
 import assert from 'node:assert/strict';
-import { type Context, id } from '@commerce-primitives/util';
+import { type Context, id } from '@commerceworker/util';
 
 test('bounded catalog construction, disposal and detached results', async () => {
   const ctx: Context = { tenant: id('a'), correlation: id('trace') };

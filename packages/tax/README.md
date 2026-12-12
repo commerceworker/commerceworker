@@ -1,10 +1,10 @@
-# @commerce-primitives/tax
+# @commerceworker/tax
 
 Add the workspace dependency with `workspace:*`. Supply a TaxProvider that returns the input line bases, its policy revision and expiring tax buckets. Each bucket names its jurisdiction, component, class, rate, inclusion and rounding policy. Use apportionTax to turn invoice totals into line amounts or validate authoritative line amounts.
 
 ```ts
-import { apportionTax } from '@commerce-primitives/tax'
-import { currency, money } from '@commerce-primitives/money'
+import { apportionTax } from '@commerceworker/tax'
+import { currency, money } from '@commerceworker/money'
 
 const usd = currency('USD')
 const parts = apportionTax({ component: 'sales', jurisdiction: 'local', taxClass: 'goods',

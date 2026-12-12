@@ -1,4 +1,4 @@
-# @commerce-primitives/payment
+# @commerceworker/payment
 
 Use `PaymentService.execute(command, action, signal)` to authorize a positive order total, capture or void the full authorization, or refund units of original charge components. Use one payment ID per order and a distinct command key for each intended effect. Replay an identical command, including its original expected version, to recover its result. For a fresh command, use the current payment version.
 

@@ -10,7 +10,7 @@ import {
   money,
   parseMoney,
   roundRatio,
-} from '@commerce-primitives/money';
+} from '@commerceworker/money';
 
 const usd = currency('USD');
 test('wire amounts, decimal precision, ISO codes and explicit bounds', () => {

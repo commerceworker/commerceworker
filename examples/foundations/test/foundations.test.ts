@@ -3,8 +3,8 @@ import {
   MemoryCommerceStore,
   MemoryEventReader,
   testCommerceStore,
-} from '@commerce-primitives/events/testing';
-import { ManualClock } from '@commerce-primitives/util/testing';
+} from '@commerceworker/events/testing';
+import { ManualClock } from '@commerceworker/util/testing';
 
 test('two service instances share one commit boundary', async () => {
   const store = new MemoryCommerceStore(new ManualClock());

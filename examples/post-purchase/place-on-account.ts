@@ -8,10 +8,10 @@ import {
   runCommand,
   VersionConflictError,
   writeEntity,
-} from '@commerce-primitives/events';
-import type { InventoryService } from '@commerce-primitives/inventory';
-import { archiveQuote } from '@commerce-primitives/order';
-import { type Quote, quoteDigest } from '@commerce-primitives/pricing';
+} from '@commerceworker/events';
+import type { InventoryService } from '@commerceworker/inventory';
+import { archiveQuote } from '@commerceworker/order';
+import { type Quote, quoteDigest } from '@commerceworker/pricing';
 import {
   type Clock,
   CommerceError,
@@ -20,7 +20,7 @@ import {
   context,
   id,
   requireValid,
-} from '@commerce-primitives/util';
+} from '@commerceworker/util';
 import {
   type CreditAuthority,
   type CreditRequest,

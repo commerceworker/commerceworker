@@ -1,5 +1,5 @@
-import { type Currency, money, roundRatio } from '@commerce-primitives/money';
-import { boundedList, requireValid } from '@commerce-primitives/util';
+import { type Currency, money, roundRatio } from '@commerceworker/money';
+import { boundedList, requireValid } from '@commerceworker/util';
 import { apportionTax, type TaxBucket, type TaxLine, type TaxRate } from './index.ts';
 export function calculateBuckets(
   lines: readonly TaxLine[],

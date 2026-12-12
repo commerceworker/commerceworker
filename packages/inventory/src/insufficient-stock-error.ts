@@ -1,4 +1,4 @@
-import { CommerceError } from '@commerce-primitives/util';
+import { CommerceError } from '@commerceworker/util';
 export class InsufficientStockError extends CommerceError {
   readonly lines: readonly string[];
   constructor(lines: readonly string[]) {

@@ -1,14 +1,14 @@
-import { MemoryCommerceStore } from '@commerce-primitives/events/testing';
-import { InventoryService } from '@commerce-primitives/inventory';
+import { MemoryCommerceStore } from '@commerceworker/events/testing';
+import { InventoryService } from '@commerceworker/inventory';
 import {
   allocatableOrderQuantities,
   OrderService,
   pendingDeliveryQuantities,
-} from '@commerce-primitives/order';
-import { type PaymentProvider, PaymentService } from '@commerce-primitives/payment';
-import { MemoryPaymentProcessor } from '@commerce-primitives/payment/testing';
-import type { Quote } from '@commerce-primitives/pricing';
-import { type Clock, type Context, id, requireValid } from '@commerce-primitives/util';
+} from '@commerceworker/order';
+import { type PaymentProvider, PaymentService } from '@commerceworker/payment';
+import { MemoryPaymentProcessor } from '@commerceworker/payment/testing';
+import type { Quote } from '@commerceworker/pricing';
+import { type Clock, type Context, id, requireValid } from '@commerceworker/util';
 
 export async function placedOrder(
   ctx: Context,

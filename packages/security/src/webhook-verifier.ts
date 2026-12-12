@@ -9,7 +9,7 @@ import {
   natural,
   requireValid,
   TimedOperation,
-} from '@commerce-primitives/util';
+} from '@commerceworker/util';
 import {
   type SignatureFields,
   signature,

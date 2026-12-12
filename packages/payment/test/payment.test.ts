@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import type { JsonObject } from '@commerce-primitives/events';
-import { MemoryCommerceStore } from '@commerce-primitives/events/testing';
-import { currency, money } from '@commerce-primitives/money';
+import type { JsonObject } from '@commerceworker/events';
+import { MemoryCommerceStore } from '@commerceworker/events/testing';
+import { currency, money } from '@commerceworker/money';
 import {
   type AttemptLookup,
   decidePayment,
@@ -12,10 +12,10 @@ import {
   PaymentService,
   type ProcessorOutcome,
   paymentAttemptId,
-} from '@commerce-primitives/payment';
-import { MemoryPaymentProcessor, testPaymentProvider } from '@commerce-primitives/payment/testing';
-import { type Context, id } from '@commerce-primitives/util';
-import { ManualClock } from '@commerce-primitives/util/testing';
+} from '@commerceworker/payment';
+import { MemoryPaymentProcessor, testPaymentProvider } from '@commerceworker/payment/testing';
+import { type Context, id } from '@commerceworker/util';
+import { ManualClock } from '@commerceworker/util/testing';
 
 const ctx: Context = { tenant: id('shop'), correlation: id('test') },
   s = new AbortController().signal;

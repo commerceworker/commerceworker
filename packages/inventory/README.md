@@ -1,12 +1,12 @@
-# @commerce-primitives/inventory
+# @commerceworker/inventory
 
 InventoryService records on-hand, held and allocated quantities per tenant, SKU and location. A reservation takes every requested physical slice in one commit. Digital lines require no stock. A physical order line can be split across locations.
 
 ```ts
-import { InventoryService } from '@commerce-primitives/inventory'
-import { MemoryCommerceStore } from '@commerce-primitives/events/testing'
-import { id, type Context } from '@commerce-primitives/util'
-import { ManualClock } from '@commerce-primitives/util/testing'
+import { InventoryService } from '@commerceworker/inventory'
+import { MemoryCommerceStore } from '@commerceworker/events/testing'
+import { id, type Context } from '@commerceworker/util'
+import { ManualClock } from '@commerceworker/util/testing'
 
 const clock = new ManualClock()
 const store = new MemoryCommerceStore(clock)

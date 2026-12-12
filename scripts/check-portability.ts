@@ -99,7 +99,9 @@ const graph: Readonly<Record<string, readonly string[]>> = {
 };
 for (const name of await readdir(packagesDir)) {
   const manifest = JSON.parse(await readFile(join(packagesDir, name, 'package.json'), 'utf8'));
-  const approved = graph[name]?.map((dep) => `@commerce-primitives/${dep}`).sort();
+  if (manifest.name !== `@commerceworker/${name}`)
+    problems.push(`${name}: expected package name @commerceworker/${name}`);
+  const approved = graph[name]?.map((dep) => `@commerceworker/${dep}`).sort();
   const actual = Object.keys(manifest.dependencies ?? {}).sort();
   if (
     !approved ||
