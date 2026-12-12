@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import type { EntityKey, JsonObject } from '@commerceworker/events';
+import type { CommerceStore, EntityKey, JsonObject } from '@commerceworker/events';
 import { MemoryCommerceStore } from '@commerceworker/events/testing';
 import { currency, money } from '@commerceworker/money';
 import {
@@ -494,6 +494,53 @@ test('two attempts that receive the same processor operation park instead of ret
   assert.deepEqual(await events(store), before);
   assert.equal((await events(store, 'attempt.parked')).length, 1);
   assert.equal((await service.load(ctx, 'another', s))?.state, 'authorizing');
+});
+
+test('a collision settled by a merchant during parking returns that outcome', async () => {
+  const { clock, store, processor } = fixture();
+  const same = (reply: ProcessorOutcome): ProcessorOutcome =>
+    reply.kind === 'authorize' && reply.status === 'succeeded'
+      ? { ...reply, externalId: 'shared' }
+      : reply;
+  let race = true;
+  const racing: CommerceStore = {
+    load: store.load.bind(store),
+    receipt: store.receipt.bind(store),
+    due: store.due.bind(store),
+    commit: async (scope, change, signal) => {
+      if (race && change.operation.key.startsWith('park_')) {
+        race = false;
+        // A merchant resolves the attempt between the collision and its parking commit.
+        const target = change.operation.target;
+        const row = await store.load(scope, target, signal);
+        await service.resolve(
+          c('merchant', row!.version),
+          target.id,
+          { outcome: 'failed' },
+          signal,
+        );
+      }
+      return store.commit(scope, change, signal);
+    },
+  };
+  const service = new PaymentService(
+    racing,
+    {
+      retentionMs: processor.retentionMs,
+      lookup: async (input, signal) => same(await processor.lookup(input, signal)),
+      submit: async (input, signal) => same(await processor.submit(input, signal)),
+    },
+    clock,
+  );
+  try {
+    assert.equal((await service.execute(c('first', 0), auth, s)).status, 'succeeded');
+    const second = await service.execute(c('second', 0), { ...auth, paymentId: 'another' }, s);
+    assert.equal(race, false);
+    assert.equal(second.status, 'failed');
+    assert.equal((await events(store, 'attempt.parked')).length, 0);
+  } finally {
+    await service.close();
+  }
 });
 
 test('aborted signals refuse every service method before any effect', async () => {

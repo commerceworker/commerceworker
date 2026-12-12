@@ -58,7 +58,9 @@ export class PaymentSettlement {
     if (settlement.kind === 'latest') return settlement.result;
     if (settlement.kind === 'collision') {
       // Another attempt already holds this processor operation. Polling cannot fix that.
-      await this.park(ctx, a, version, 'claim_collision', s);
+      const latest = await this.park(ctx, a, version, 'claim_collision', s);
+      // A concurrent worker may have settled the attempt first; report that outcome instead.
+      if (latest.status === 'succeeded' || latest.status === 'failed') return latest;
       throw new ReconciliationRequiredError();
     }
     await this.#records.commit(
