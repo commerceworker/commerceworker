@@ -1,0 +1,19 @@
+{
+  "name": "@commerceworker/example-getting-started",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@commerceworker/cart": "workspace:*",
+    "@commerceworker/catalog": "workspace:*",
+    "@commerceworker/checkout": "workspace:*",
+    "@commerceworker/events": "workspace:*",
+    "@commerceworker/inventory": "workspace:*",
+    "@commerceworker/money": "workspace:*",
+    "@commerceworker/order": "workspace:*",
+    "@commerceworker/payment": "workspace:*",
+    "@commerceworker/pricing": "workspace:*",
+    "@commerceworker/shipping": "workspace:*",
+    "@commerceworker/tax": "workspace:*",
+    "@commerceworker/util": "workspace:*"
+  }
+}

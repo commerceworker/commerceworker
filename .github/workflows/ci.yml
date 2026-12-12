@@ -29,8 +29,9 @@ jobs:
           fetch-depth: 0
           filter: blob:none
       # Documentation-only changes skip the build and test jobs. A job skipped by `if` reports
-      # success, so required checks still pass. Package READMEs are not documentation-only:
-      # `pnpm test` runs their examples. Anything the script cannot classify runs everything.
+      # success, so required checks still pass. Package READMEs and the guides in docs/ are not
+      # documentation-only: `pnpm test` runs their examples. Anything the script cannot classify
+      # runs everything.
       - id: classify
         env:
           EVENT: ${{ github.event_name }}
@@ -47,7 +48,7 @@ jobs:
           while IFS= read -r file; do
             case "$file" in
               "") ;;
-              packages/*/README.md) readme=true ;;
+              packages/*/README.md|docs/*.md) readme=true ;;
               docs/*|*.md) ;;
               *) code=true ;;
             esac

@@ -99,6 +99,45 @@ importers:
         specifier: workspace:*
         version: link:../../packages/util
 
+  examples/getting-started:
+    dependencies:
+      '@commerceworker/cart':
+        specifier: workspace:*
+        version: link:../../packages/cart
+      '@commerceworker/catalog':
+        specifier: workspace:*
+        version: link:../../packages/catalog
+      '@commerceworker/checkout':
+        specifier: workspace:*
+        version: link:../../packages/checkout
+      '@commerceworker/events':
+        specifier: workspace:*
+        version: link:../../packages/events
+      '@commerceworker/inventory':
+        specifier: workspace:*
+        version: link:../../packages/inventory
+      '@commerceworker/money':
+        specifier: workspace:*
+        version: link:../../packages/money
+      '@commerceworker/order':
+        specifier: workspace:*
+        version: link:../../packages/order
+      '@commerceworker/payment':
+        specifier: workspace:*
+        version: link:../../packages/payment
+      '@commerceworker/pricing':
+        specifier: workspace:*
+        version: link:../../packages/pricing
+      '@commerceworker/shipping':
+        specifier: workspace:*
+        version: link:../../packages/shipping
+      '@commerceworker/tax':
+        specifier: workspace:*
+        version: link:../../packages/tax
+      '@commerceworker/util':
+        specifier: workspace:*
+        version: link:../../packages/util
+
   examples/post-purchase:
     dependencies:
       '@commerceworker/events':

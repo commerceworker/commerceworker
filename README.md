@@ -2,6 +2,8 @@
 
 The workspace provides fifteen portable TypeScript packages for exact arithmetic, atomic state changes, quotes, carts, stock reservations, payments, signed deliveries, orders, fulfillment and checkout. Install packages under `@commerceworker`, for example `@commerceworker/catalog`. To migrate an existing app, update its dependency names and import paths, including `/testing` imports.
 
+New to the packages? [Getting started](docs/getting-started.md) walks through one purchase, and [Concepts](docs/concepts.md) explains the ideas they share. The [roadmap](ROADMAP.md) lists what is planned.
+
 | Package                                       | Entry points   | Use                                                                                    |
 | --------------------------------------------- | -------------- | -------------------------------------------------------------------------------------- |
 | [util](packages/util/README.md)               | main, /testing | Inject a clock and add retry, deadlines and tracing to an operation.                   |
